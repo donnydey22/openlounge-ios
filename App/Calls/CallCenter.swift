@@ -148,7 +148,7 @@ final class CallCenter: NSObject, CXProviderDelegate, PKPushRegistryDelegate {
     /// The caller hung up, someone answered elsewhere, or the ring expired.
     func endRing(_ callId: String, invitationId: String? = nil, reason: CXCallEndedReason) {
         guard let e = calls[callId], !e.answered else { return }
-        if let invitationId, e.invitationId != invitationId { return }
+        guard OLIncomingBannerPolicy.dismisses(currentInvitation: e.invitationId, terminalInvitation: invitationId) else { return }
         end(callId, reason: reason)
     }
 
@@ -169,12 +169,13 @@ final class CallCenter: NSObject, CXProviderDelegate, PKPushRegistryDelegate {
 
     // MARK: page call messages
 
-    func onPage(_ m: OLPageCallMessage) {
+    func onPage(_ m: OLPageCallMessage, invitationId: String? = nil) {
         switch m {
         case let .incoming(id, name, video, _, expiresAt):
             // Only while the app is not in front: in front, the page rings itself.
             if UIApplication.shared.applicationState != .active || CallController.shared.lockCovering {
-                reportIncoming(callId: id, name: name, handle: "", video: true, expiresAtMs: expiresAt ?? 0, declineToken: nil)
+                reportIncoming(callId: id, name: name, handle: "", video: true, expiresAtMs: expiresAt ?? 0,
+                               declineToken: nil, invitationId: invitationId)
             }
         case let .outgoing(id, name, _, _):
             guard calls[id] == nil else { return }
@@ -192,8 +193,8 @@ final class CallCenter: NSObject, CXProviderDelegate, PKPushRegistryDelegate {
             calls[id] = e
             controller.request(CXTransaction(action: CXAnswerCallAction(call: e.uuid))) { _ in }
         case let .ended(id):
-            // Caller cancel, answered elsewhere, or the server's timeout terminates this ring and stops CallKit's tone.
-            endRing(id, reason: .remoteEnded)
+            // A terminal invitation may dismiss only its own ring, never a successor in the same durable room.
+            endRing(id, invitationId: invitationId, reason: .remoteEnded)
         case .connected:
             break // active CallKit state follows the server's lifecycle frames (onLifecycle)
         case .ringtonePrepare:
@@ -212,8 +213,10 @@ final class CallCenter: NSObject, CXProviderDelegate, PKPushRegistryDelegate {
     // MARK: server lifecycle frames (BaoTime binding)
 
     /// The CallKit banner from the same server frame that moves CallScreen and MiniBar (OLCallFlow.callKit).
-    func onLifecycle(callId: String, _ l: OLCallLifecycle) {
+    func onLifecycle(callId: String, _ l: OLCallLifecycle, invitationId: String? = nil) {
         guard let e = calls[callId] else { return }
+        if l.state == .terminal,
+           !OLIncomingBannerPolicy.dismisses(currentInvitation: e.invitationId, terminalInvitation: invitationId) { return }
         switch OLCallFlow.callKit(for: l) {
         case .none:
             break

@@ -26,6 +26,7 @@ public enum OLBridgeRequest: Equatable {
     case haptic(OLHaptic)
     case openExternal(String)
     case share(text: String, url: String)
+    case copy(String)
     case requestContacts
     case openAppSettings
     case requestNotificationPermission
@@ -94,6 +95,14 @@ public enum OLBridgeMessage {
 
     public static func isCallId(_ s: String) -> Bool { OLAppURL.matches(s, callIdPattern) }
 
+    /// Validated ring generation carried alongside call messages and relayed lifecycle snapshots.
+    public static func invitationId(from data: String?) -> String? {
+        guard let data, let raw = data.data(using: .utf8),
+              let any = try? JSONSerialization.jsonObject(with: raw),
+              let id = OLJSON(any)["invitationId"].string, isCallId(id) else { return nil }
+        return id
+    }
+
     public static func parse(_ data: String) -> OLBridgeRequest? {
         guard data.utf8.count <= maxBytes, let raw = data.data(using: .utf8),
               let any = try? JSONSerialization.jsonObject(with: raw), let m = OLJSON(any).object else { return nil }
@@ -114,6 +123,9 @@ public enum OLBridgeMessage {
         case "share":
             guard let t = value["text"].string, let u = value["url"].string, t.count <= 1000, u.count <= 2048 else { return nil }
             return .share(text: t, url: u)
+        case "copy":
+            guard let text = value.string, text.count <= 2048 else { return nil }
+            return .copy(text)
         case "phoneAuthStart":
             guard let id = value["id"].string, id.count <= 100, let p = value["phone"].string,
                   OLAppURL.matches(p, "^\\+[0-9]{6,16}$") else { return nil }

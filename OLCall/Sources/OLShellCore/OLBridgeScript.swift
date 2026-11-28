@@ -8,7 +8,7 @@
 //     haptic(kind) / haptics(type)                         UIFeedbackGenerator
 //     openAuth(url)                                        Google / Apple sign-in (ASWebAuthenticationSession)
 //     openExternal(url) / openBrowser(url)                 SFSafariViewController (own pages stay in the app)
-//     share(text, url), requestContacts(), contactsPermission(), openAppSettings()
+//     share(text, url), copy(text), requestContacts(), contactsPermission(), openAppSettings()
 //     requestNotificationPermission(), getPushToken(), setBadge(n)
 //     biometrics { isAvailable(), getEnabled(), setEnabled(on) }   opt-in App Lock
 //     phoneAuthStart(id, phone) / phoneAuthConfirm(id, code)       results via window.__olPhoneAuth(json)
@@ -29,7 +29,7 @@ public enum OLBridgeScript {
     /// the app joins it on the Pion server over TURN relay only (see OLTgcallsInstance).
     public static let callCapabilities = ["calls", "nativeMedia", "nativeVideo", "rtcP2P", "ol-rc-v1"]
     public static let baseCapabilities = ["session", "theme", "ready", "haptic", "haptics", "openAuth", "openExternal", "browser",
-                                          "camera", "push", "share", "contacts", "badge", "biometrics", "phoneAuth"]
+                                          "camera", "push", "share", "copy", "contacts", "badge", "biometrics", "phoneAuth"]
 
     public static func capabilities(phoneAuth: Bool) -> [String] {
         baseCapabilities.filter { phoneAuth || $0 != "phoneAuth" } + callCapabilities
@@ -113,6 +113,7 @@ public enum OLBridgeScript {
               msReply: function () {},
               getPushToken: function () { return typeof window.__olExpoPushToken === 'string' ? window.__olExpoPushToken : ''; },
               share: function (text, url) { post({ __ol: 1, method: 'share', value: { text: String(text || ''), url: String(url || '') } }); },
+              copy: function (text) { post({ __ol: 1, method: 'copy', value: String(text || '') }); },
               requestContacts: function () { post({ __ol: 1, method: 'requestContacts' }); },
               contactsPermission: function () { return 'prompt'; },
               openAppSettings: function () { post({ __ol: 1, method: 'openAppSettings' }); },

@@ -17,7 +17,12 @@ struct CallScreen: View {
     /// Meet-style (t6093u): the big tile is the other person's video; with their camera off it is their avatar (the
     /// normal call card) and this phone's camera stays the PiP.
     /// t6106u: one display rule with web / Android (OLStageLayout).
-    var stage: OLStageLayout { .of(live: call.live, card: call.failed || call.endedCard, remoteVideoOn: call.remoteVideoOn, cameraOn: call.cameraOn, remoteMuted: call.remoteMuted) }
+    var stage: OLStageLayout {
+        // A durable link keeps the avatar up until an actual remote frame, never an empty video surface.
+        .of(live: call.live, card: call.failed || call.endedCard,
+            remoteVideoOn: call.remoteVideoOn && (!call.link || call.remoteFrame),
+            cameraOn: call.cameraOn, remoteMuted: call.remoteMuted)
+    }
     var videoStage: Bool { stage.big == .theirVideo }
     var selfPip: Bool { stage.pip != .none }
     /// Calling / Ringing / Connecting: avatar, name, status and the in-call row (Speaker / Mute / End call).

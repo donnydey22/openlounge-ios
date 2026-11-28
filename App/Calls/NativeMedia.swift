@@ -34,6 +34,7 @@ final class NativeMedia {
     private var video = false
     private var remoteVideo = false
     private var muted = false
+    private var earlyCloseReason: String?
 
     var isActive: Bool { engine != nil }
 
@@ -52,6 +53,11 @@ final class NativeMedia {
             reply(true, true, nil)
         case .prewarm:
             reply(true, ["engine": "tgcalls", "available": true], nil)
+        case .callEntry:
+            // Read-only entry gate. The page then resolves/creates the pair's current link and joins with ring intent
+            // over its existing socket; the real call:incoming event alone drives the FaceTime-style banner.
+            reply(true, ["online": host?.callEntryOnline() ?? true, "retryMs": OLCallFlow.entryRetryDelaysMs,
+                         "offlineMessage": OLCallFlow.entryOfflineMessage], nil)
         case .stats:
             reply(true, [Any](), nil)
         case .restartIce:
@@ -90,6 +96,7 @@ final class NativeMedia {
                 self.engine = e
                 self.connected = false
                 self.remoteVideo = false
+                self.earlyCloseReason = nil
                 e.onEvent = { [weak self, weak e] ev in
                     guard let self, let e, self.engine === e, self.generation == attempt else { return }
                     self.onEvent(ev, id: id)
@@ -167,6 +174,7 @@ final class NativeMedia {
             if connected { ownReconnecting = st == .reconnecting; CallController.shared.setReconnecting(callId: id, on: ownReconnecting || peerReconnecting) }
             if st == .connected && !connected {
                 connected = true
+                CallController.shared.setPeer(callId: id, present: true)
                 connectWatchdog?.cancel(); connectWatchdog = nil
                 host?.emitNativeMedia(["state": "connected", "callId": id])
                 completePending(true, result(), nil)
@@ -174,6 +182,7 @@ final class NativeMedia {
             }
             if rv != remoteVideo {
                 remoteVideo = rv
+                if rv { CallController.shared.setPeer(callId: id, present: true) }
                 host?.emitNativeMedia(["state": "remote-video", "callId": id, "on": rv])
                 CallController.shared.remoteVideoOn = rv
             }
@@ -183,12 +192,21 @@ final class NativeMedia {
             CallController.shared.localVideoView = v
         case let .lifecycle(l):
             CallController.shared.observeLifecycle(callId: id, l) // server-owned; observe only
+        case let .earlyClose(reason):
+            earlyCloseReason = reason
+            host?.emitNativeMedia(["state": "early-close", "callId": id, "reason": reason])
+            completePending(false, nil, "network:olcall:\(reason)")
+        case .remoteFrameRendered:
+            CallController.shared.remoteFrameRendered(callId: id)
+            host?.emitNativeMedia(["state": "remote-frame", "callId": id])
         case let .ended(reason):
             let normal = reason == "local-hangup" || reason.hasPrefix("bye:")
+            let recovering = earlyCloseReason != nil && !connected
+            earlyCloseReason = nil
             connectWatchdog?.cancel(); connectWatchdog = nil
             let reasonText = "network:olcall:\(reason)"
             completePending(false, nil, reasonText)
-            if !normal {
+            if !normal && !recovering {
                 host?.emitNativeMedia(["state": "failed", "callId": id, "reason": reasonText])
                 CallController.shared.showNetworkFailure("The media connection ended. Try again.")
             }
@@ -203,6 +221,8 @@ final class NativeMedia {
         case let .peerReconnecting(on):
             peerReconnecting = on
             CallController.shared.setReconnecting(callId: id, on: ownReconnecting || peerReconnecting)
+        case let .peerPresence(present):
+            CallController.shared.setPeer(callId: id, present: present)
         case let .audioFailed(reason):
             failConnect(id: id, attempt: generation, reason: "audio:\(reason)", emit: true)
         case .mediaFlowing, .joined, .audio, .route:
@@ -251,6 +271,7 @@ final class NativeMedia {
         peerReconnecting = false
         remoteVideo = false
         muted = false
+        earlyCloseReason = nil
         old?.onEvent = nil
         old?.hangup()
         if let id { CallController.shared.engineEnded(callId: id) }

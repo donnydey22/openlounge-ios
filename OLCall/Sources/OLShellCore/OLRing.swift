@@ -55,9 +55,14 @@ public enum OLIncomingBannerPolicy {
     }
 
     public static func transition(callId: String, action: OLIncomingBannerAction) -> OLIncomingBannerTransition {
-        let accept = action == .accept
         return OLIncomingBannerTransition(callId: callId, accepts: accept,
-                                          terminatesLink: !accept, stopsRing: true)
+                                          terminatesLink: false, stopsRing: true)
+    }
+
+    /// A server terminal event can dismiss only the ring generation it names.
+    public static func dismisses(currentInvitation: String?, terminalInvitation: String?) -> Bool {
+        guard let currentInvitation else { return true }
+        return terminalInvitation == currentInvitation
     }
 }
 

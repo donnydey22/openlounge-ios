@@ -16,7 +16,7 @@ final class Push: NSObject, UNUserNotificationCenterDelegate, MessagingDelegate 
     var onToken: ((String) -> Void)?
     var onForeground: (([String: String]) -> Void)?
     var onOpenPath: ((String) -> Void)?
-    var onCallCancel: ((String) -> Void)?
+    var onCallCancel: ((String, String?) -> Void)?
 
     private(set) var started = false
     private var pendingOpenPath: String?
@@ -66,7 +66,10 @@ final class Push: NSObject, UNUserNotificationCenterDelegate, MessagingDelegate 
     func didReceive(_ info: [AnyHashable: Any]) {
         let d = OLForegroundPush.data(info)
         if d["clear"] == "1", let tag = d["tag"] { clearDelivered(tag: tag) }
-        if d["type"] == "call_cancel", let id = d["callId"] { DispatchQueue.main.async { self.onCallCancel?(id) } }
+        if d["type"] == "call_cancel", let id = d["callId"] {
+            let invitationId = d["invitationId"]
+            DispatchQueue.main.async { self.onCallCancel?(id, invitationId) }
+        }
     }
 
     func clearDelivered(tag: String) {

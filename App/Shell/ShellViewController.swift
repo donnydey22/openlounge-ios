@@ -162,7 +162,7 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
         push.onToken = { [weak self] t in self?.js(OLBridgeScript.pushToken(t)) }
         push.onForeground = { [weak self] d in self?.foregroundPush(d) }
         push.onOpenPath = { [weak self] p in self?.navigate(OLAppURL.originOf(self?.currentURL) + p) }
-        push.onCallCancel = { id in CallCenter.shared.endRing(id, reason: .remoteEnded) }
+        push.onCallCancel = { id, invitationId in CallCenter.shared.endRing(id, invitationId: invitationId, reason: .remoteEnded) }
     }
 
     // MARK: page scripting
@@ -248,7 +248,12 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
            let o = CallPresence.object(fromJSON: raw), (o["type"] as? String) == "call:lifecycle",
            let l = OLCallLifecycle.parse(o["lifecycle"] as? [String: Any]) {
             let id = (o["callId"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? l.callId
-            CallController.shared.observeLifecycle(callId: id, l)
+            CallController.shared.observeLifecycle(callId: id, l, invitationId: OLBridgeMessage.invitationId(from: raw))
+        }
+        if message.frameInfo.isMainFrame, OLAppURL.isAppURL(u), let raw = body,
+           let o = CallPresence.object(fromJSON: raw), o["type"] as? String == "call:peer",
+           let id = o["callId"] as? String, OLBridgeMessage.isCallId(id) {
+            CallController.shared.setPeer(callId: id, present: o["online"] as? Bool == true, left: o["left"] as? Bool == true)
         }
         let req = body.flatMap(OLBridgeMessage.parse)
         guard message.frameInfo.isMainFrame, OLAppURL.isAppURL(u), let req else {
@@ -268,6 +273,8 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
             if let u = URL(string: url), !url.isEmpty { items.append(u) }
             guard !items.isEmpty else { return }
             present(UIActivityViewController(activityItems: items, applicationActivities: nil), animated: true)
+        case let .copy(text):
+            UIPasteboard.general.string = text
         case .requestContacts:
             ContactsReader.read { [weak self] json in DispatchQueue.main.async { self?.js(OLBridgeScript.hook("__olContacts", json)) } }
         case .openAppSettings:
@@ -279,9 +286,10 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
         case let .phoneAuthConfirm(id, code):
             PhoneAuth.confirm(id: id, code: code) { [weak self] r in DispatchQueue.main.async { self?.phoneAuthResult(r) } }
         case let .call(m):
-            CallCenter.shared.onPage(m)
+            let invitationId = OLBridgeMessage.invitationId(from: body)
+            CallCenter.shared.onPage(m, invitationId: invitationId)
             if case let .answering(id, _, _, _) = m, let raw = body { CallController.shared.markLink(callId: id, fromJSON: raw) }
-            CallController.shared.onPage(m) // metadata only; failure / end come from the server's terminal frame
+            CallController.shared.onPage(m, invitationId: invitationId) // metadata only; failure / end come from the server's terminal frame
             if let raw = body, CallPresence.hasField(inJSON: raw) {
                 // Explicit field, including "offline" (hides the dot). Empty peek does not clear.
                 CallController.shared.setPresenceFromMessage(CallPresence.field(fromJSON: raw))
@@ -395,6 +403,8 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
         uncover(offlineHost)
         offlineHost = nil
     }
+
+    func callEntryOnline() -> Bool { path.currentPath.status == .satisfied }
 
     private func startPathMonitor() {
         path.pathUpdateHandler = { [weak self] p in

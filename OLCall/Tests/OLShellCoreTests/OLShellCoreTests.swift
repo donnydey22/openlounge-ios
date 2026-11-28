@@ -24,6 +24,8 @@ final class OLAppURLTests: XCTestCase {
     func testDeepLinks() {
         let t = OLAppURL.resolveIncomingLink("openlounge://room/abc?x=1", currentURL: "https://openlounge.app/")
         XCTAssertEqual(t, .init(url: "https://openlounge.app/room/abc?x=1", kind: .page, code: nil))
+        XCTAssertEqual(OLAppURL.resolveIncomingLink("openlounge://call/550e8400-e29b-41d4-a716-446655440000", currentURL: nil),
+                       .init(url: "https://openlounge.app/call/550e8400-e29b-41d4-a716-446655440000", kind: .page, code: nil))
         XCTAssertEqual(OLAppURL.resolveIncomingLink("openlounge://../etc", currentURL: nil)?.url, "https://openlounge.app/")
         let a = OLAppURL.resolveIncomingLink("openlounge://auth?code=abc.DEF-1", currentURL: "https://www.openlounge.app/x")
         XCTAssertEqual(a, .init(url: "https://www.openlounge.app/auth/complete?code=abc.DEF-1", kind: .auth, code: "abc.DEF-1"))
@@ -89,6 +91,10 @@ final class OLBridgeMessageTests: XCTestCase {
     }
 
     func testRequests() {
+        XCTAssertEqual(req("copy", "https://openlounge.app/call/c1"), .copy("https://openlounge.app/call/c1"))
+        XCTAssertEqual(req("share", ["text": "Join my Open Lounge call", "url": "https://openlounge.app/call/c1"]),
+                       .share(text: "Join my Open Lounge call", url: "https://openlounge.app/call/c1"))
+        XCTAssertNil(req("copy", 1))
         XCTAssertEqual(req("theme", "light"), .theme("light"))
         XCTAssertNil(req("theme", "blue"))
         XCTAssertEqual(req("haptic", "success"), .haptic(.success))
@@ -105,6 +111,12 @@ final class OLBridgeMessageTests: XCTestCase {
         XCTAssertNil(req("nope"))
         XCTAssertNil(OLBridgeMessage.parse("not json"))
         XCTAssertNil(OLBridgeMessage.parse(#"{"method":"ready"}"#))
+    }
+
+    func testInvitationGenerationIsValidated() {
+        XCTAssertEqual(OLBridgeMessage.invitationId(from: #"{"type":"call:ended","callId":"c1","invitationId":"inv_2"}"#), "inv_2")
+        XCTAssertNil(OLBridgeMessage.invitationId(from: #"{"type":"call:ended","callId":"c1","invitationId":"../x"}"#))
+        XCTAssertNil(OLBridgeMessage.invitationId(from: nil))
     }
 
     func testBoolsAreNotNumbers() {
@@ -148,6 +160,7 @@ final class OLMediaCommandTests: XCTestCase {
         XCTAssertEqual(OLMediaCommand.parse(["op": .string("mute"), "muted": .bool(true)]), .mute(true))
         XCTAssertEqual(OLMediaCommand.parse(["op": .string("end")]), .close)
         XCTAssertEqual(OLMediaCommand.parse(["op": .string("close")]), .close)
+        XCTAssertEqual(OLMediaCommand.parse(["op": .string("callEntry")]), .callEntry)
         XCTAssertEqual(OLMediaCommand.parse(["op": .string("zzz")]), .unknown("zzz"))
         XCTAssertNil(OLMediaCommand.parse(["op": .string("connect"), "callId": .string("a b")]))
         XCTAssertNil(OLMediaCommand.parse([:]))
@@ -183,6 +196,8 @@ final class OLBridgeScriptTests: XCTestCase {
         XCTAssertTrue(s.contains("__olNativeCalls"))
         XCTAssertTrue(s.contains("messageHandlers.ol"))
         XCTAssertTrue(s.contains("\"rtcP2P\""))
+        XCTAssertTrue(s.contains("copy: function (text)"))
+        XCTAssertTrue(s.contains("method: 'copy'"))
     }
 }
 
@@ -275,6 +290,31 @@ final class OLRingTests: XCTestCase {
         XCTAssertNil(OLCallIdentity.voipTokenHex(Data([1, 2])))
     }
 
+    func testHeaderVideoIconRingsFaceTimeBannerButPersistentLinkJoinDoesNot() {
+        let raw = #"{"type":"call:incoming","callId":"pair_room_header","invitationId":"inv_header","name":"Ada","video":true,"expiresAt":31000}"#
+        guard case let .call(.incoming(id, name, video, _, expiresAt))? = OLBridgeMessage.parse(raw) else {
+            return XCTFail("header video-icon incoming event must enter the native banner route")
+        }
+        XCTAssertEqual(id, "pair_room_header")
+        XCTAssertEqual(name, "Ada")
+        XCTAssertTrue(video)
+        XCTAssertEqual(expiresAt, 31000)
+        XCTAssertEqual(OLBridgeMessage.invitationId(from: raw), "inv_header")
+        XCTAssertEqual(OLIncomingBannerPolicy.buttonOrder, [.decline, .accept])
+        XCTAssertEqual(OLIncomingBannerPolicy.ringSeconds(nowMs: 1_000, expiresAtMs: expiresAt ?? 0), 30)
+        let ring = OLIncomingRing.parse(["type": "call_incoming", "callId": id, "callerName": name,
+                                         "invitationId": "inv_header", "video": true, "expiresAt": expiresAt ?? 0])
+        XCTAssertEqual(ring?.callId, id)
+        XCTAssertEqual(ring?.invitationId, "inv_header")
+
+        let link = #"{"type":"call:answering","callId":"pair_room_header","name":"Ada","video":true}"#
+        guard case .call(.answering)? = OLBridgeMessage.parse(link) else {
+            return XCTFail("persistent-link join must remain room entry, not an incoming ring")
+        }
+        XCTAssertNil(OLIncomingRing.parse(["type": "call:link", "callId": id]))
+        XCTAssertNil(OLIncomingRing.parse(["type": "call:answering", "callId": id]))
+    }
+
     func testIncomingBannerAcceptJoinsSameLinkId() {
         let t = OLIncomingBannerPolicy.transition(callId: "pair_room_42", action: .accept)
         XCTAssertEqual(t.callId, "pair_room_42")
@@ -283,16 +323,16 @@ final class OLRingTests: XCTestCase {
         XCTAssertTrue(t.stopsRing)
     }
 
-    func testIncomingBannerRedXTerminatesLinkAndStopsRing() {
+    func testIncomingBannerRedXEndsInvitationAndKeepsLink() {
         let t = OLIncomingBannerPolicy.transition(callId: "pair_room_42", action: .decline)
         XCTAssertEqual(t.callId, "pair_room_42")
-        XCTAssertTrue(t.terminatesLink)
+        XCTAssertFalse(t.terminatesLink)
         XCTAssertTrue(t.stopsRing)
     }
 
-    func testIncomingBannerThirtySecondTimeoutTerminatesLink() {
+    func testIncomingBannerThirtySecondTimeoutEndsInvitationAndKeepsLink() {
         let t = OLIncomingBannerPolicy.transition(callId: "pair_room_42", action: .timeout)
-        XCTAssertTrue(t.terminatesLink)
+        XCTAssertFalse(t.terminatesLink)
         XCTAssertTrue(t.stopsRing)
         XCTAssertEqual(OLIncomingBannerPolicy.ringSeconds(nowMs: 1_000, expiresAtMs: 31_000), 30)
         XCTAssertEqual(OLIncomingBannerPolicy.ringSeconds(nowMs: 1_000, expiresAtMs: 91_000), 30,
@@ -301,10 +341,17 @@ final class OLRingTests: XCTestCase {
         XCTAssertEqual(OLIncomingBannerPolicy.ringSeconds(nowMs: 31_000, expiresAtMs: 31_000), 0)
     }
 
-    func testIncomingBannerCallerCancelTerminatesLink() {
+    func testIncomingBannerCallerCancelEndsInvitationAndKeepsLink() {
         let t = OLIncomingBannerPolicy.transition(callId: "pair_room_42", action: .callerCancel)
-        XCTAssertTrue(t.terminatesLink)
+        XCTAssertFalse(t.terminatesLink)
         XCTAssertTrue(t.stopsRing)
+    }
+
+    func testTerminalInvitationCannotDismissASuccessor() {
+        XCTAssertFalse(OLIncomingBannerPolicy.dismisses(currentInvitation: "inv_2", terminalInvitation: "inv_1"))
+        XCTAssertFalse(OLIncomingBannerPolicy.dismisses(currentInvitation: "inv_2", terminalInvitation: nil))
+        XCTAssertTrue(OLIncomingBannerPolicy.dismisses(currentInvitation: "inv_2", terminalInvitation: "inv_2"))
+        XCTAssertTrue(OLIncomingBannerPolicy.dismisses(currentInvitation: nil, terminalInvitation: "inv_1"))
     }
 
     func testIncomingBannerButtonOrderIsRedLeftGreenRight() {
@@ -392,5 +439,24 @@ final class OLRingtoneSessionPolicyTests: XCTestCase {
         XCTAssertFalse(OLRingtoneSessionPolicy.shouldResetForRingtone(callLive: true, category: "AVAudioSessionCategoryPlayAndRecord"))
         XCTAssertFalse(OLRingtoneSessionPolicy.shouldResetForRingtone(callLive: false, category: "AVAudioSessionCategoryPlayback"))
         XCTAssertFalse(OLRingtoneSessionPolicy.shouldResetForRingtone(callLive: false, category: "AVAudioSessionCategorySoloAmbient"))
+    }
+}
+
+
+final class OLSceneManifestTests: XCTestCase {
+    func testApplicationSceneManifestNamesTheSceneDelegate() throws {
+        let testFile = URL(fileURLWithPath: #filePath)
+        let root = testFile.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let data = try Data(contentsOf: root.appendingPathComponent("App/Info.plist"))
+        let plist = try XCTUnwrap(PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any])
+        let manifest = try XCTUnwrap(plist["UIApplicationSceneManifest"] as? [String: Any])
+        XCTAssertEqual(manifest["UIApplicationSupportsMultipleScenes"] as? Bool, false)
+        let configurations = try XCTUnwrap(manifest["UISceneConfigurations"] as? [String: Any])
+        let roles = try XCTUnwrap(configurations["UIWindowSceneSessionRoleApplication"] as? [[String: Any]])
+        XCTAssertEqual(roles.count, 1)
+        XCTAssertEqual(roles[0]["UISceneConfigurationName"] as? String, "Default Configuration")
+        XCTAssertEqual(roles[0]["UISceneDelegateClassName"] as? String, "$(PRODUCT_MODULE_NAME).SceneDelegate")
+        XCTAssertNotNil(plist["CFBundleURLTypes"])
+        XCTAssertEqual(plist["UIBackgroundModes"] as? [String], ["audio", "remote-notification", "voip"])
     }
 }

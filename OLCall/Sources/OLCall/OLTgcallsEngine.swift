@@ -26,10 +26,13 @@ public final class OLTgcallsEngine {
         /// t5456: first inbound media after tgcalls connected (audible remote level, or a rendered remote
         /// frame). Once per call. The call timer starts on this, not on the answer or the Pion join.
         case mediaFlowing(source: String)
+        case remoteFrameRendered
+        case earlyClose(String)
         case route(String)
         case ended(String)
         /// Mid-call: the other party's media path is reconnecting (true) or back (false). Server `peer` frame.
         case peerReconnecting(Bool)
+        case peerPresence(Bool)
         /// Server-owned lifecycle (call:state). Observe only: never derive or write call state from it.
         case lifecycle(OLCallLifecycle)
     }
@@ -100,6 +103,8 @@ public final class OLTgcallsEngine {
     private var pathFrom: String?
     private var reconnectWatch: DispatchWorkItem?
     private var lastTgState: OLTgcallsInstance.State?
+    private var joinKeyframes: OLKeyframeOnJoin?
+    private var renderedRemoteFrame = false
     private var resetRetries = 0
     private var localMuted = false
     private var localVideoOn = false
@@ -284,6 +289,9 @@ public final class OLTgcallsEngine {
                                                       hasKey: self.resumeKey != nil, ended: self.ended) {
                         self.beginResume()
                     } else {
+                        if !self.connected {
+                            self.emit(.earlyClose(code != .invalid ? "ws-closed-before-media" : "ws-failure-before-media"))
+                        }
                         self.end(reason)
                     }
                 case let .success(msg):
@@ -420,6 +428,11 @@ public final class OLTgcallsEngine {
             end("bye:\(reason)")
         case let .peer(p):
             crumbs.event("tg", "peer:\(p)")
+            if p == "connected" || p == "disconnected" {
+                peerSeen = p == "connected"
+                joinKeyframes?.update(transportUp: connected, peerPresent: peerSeen)
+                emit(.peerPresence(peerSeen))
+            }
             if p == "reconnecting" || p == "connected" {
                 let on = p == "reconnecting"
                 emit(.peerReconnecting(on))
@@ -506,6 +519,8 @@ public final class OLTgcallsEngine {
         pathMonitor?.cancel()
         pathMonitor = nil
         engineGeneration += 1
+        joinKeyframes?.stop()
+        joinKeyframes = nil
         resetAwaitingFrame = false
         instance?.stop()
         instance = nil
@@ -598,7 +613,16 @@ public final class OLTgcallsEngine {
         if connected, let b = fps.add(inFps: r, outFps: l) {
             callLog.event("video_fps", extra: ["in": OLFpsSeries.csv(b.in), "out": OLFpsSeries.csv(b.out), "remoteActive": remoteVideoActive, "netType": netType ?? "unknown"])
         }
-        if r > 0 { queue.dispatch { self.markFlowing("video") } }
+        if r > 0 {
+            queue.dispatch {
+                self.joinKeyframes?.remoteFrame()
+                if !self.renderedRemoteFrame {
+                    self.renderedRemoteFrame = true
+                    self.emit(.remoteFrameRendered)
+                }
+                self.markFlowing("video")
+            }
+        }
         if statsWindow.ticks >= 5 {
             let w = statsWindow
             statsWindow = (0, 0, 0)
@@ -659,6 +683,12 @@ public final class OLTgcallsEngine {
 
     /// Engine queue. Builds (or rebuilds) the tgcalls instance from a joined / leg-reset frame.
     private func startEngine(from j: OLCallFrames.Joined, isInitialJoin: Bool) {
+        joinKeyframes?.stop()
+        renderedRemoteFrame = false
+        joinKeyframes = OLKeyframeOnJoin(send: { [weak self] in
+            guard let self, !self.ended else { return }
+            self.send(OLCallFrames.keyframe(seq: self.nextSeq(), reason: "join"))
+        }, clock: OLDispatchKeyframeClock(queue: queue))
         if !j.serverVersions.isEmpty && !j.serverVersions.contains(version) {
             crumbs.event("tg", "server-lacks-version:\(version)", level: "error")
             end("version-mismatch")
@@ -699,9 +729,13 @@ public final class OLTgcallsEngine {
             i.onState = { [weak self] st, rv, rm in
                 guard let self, !self.ended, self.engineGeneration == generation else { return }
                 let midCall = self.states.state == .connected
+                let videoTurnedOn = rv && !self.remoteVideoActive
                 self.remoteMuted = rm
                 self.remoteVideoActive = rv
                 self.connected = st == .connected
+                if self.connected { self.peerSeen = true }
+                self.joinKeyframes?.update(transportUp: self.connected, peerPresent: self.peerSeen)
+                if self.connected && videoTurnedOn { self.joinKeyframes?.peerVideoOn() }
                 if st == .connected {
                     self.connectWatchdog?.cancel()
                     self.states.setState(.connected, reason: "tg-established")
@@ -925,5 +959,22 @@ public final class OLTgcallsEngine {
         }
         m.start(queue: DispatchQueue(label: "ol.call.net"))
         pathMonitor = m
+    }
+}
+
+private final class OLDispatchKeyframeTimer: OLKeyframeTimer {
+    private let work: DispatchWorkItem
+    init(_ work: DispatchWorkItem) { self.work = work }
+    func cancel() { work.cancel() }
+}
+
+private final class OLDispatchKeyframeClock: OLKeyframeClock {
+    private let queue: OLCallQueue
+    init(queue: OLCallQueue) { self.queue = queue }
+    var now: TimeInterval { Date().timeIntervalSince1970 }
+    func schedule(after delay: TimeInterval, _ block: @escaping () -> Void) -> OLKeyframeTimer {
+        let work = DispatchWorkItem { [queue] in queue.dispatch(block) }
+        DispatchQueue.global().asyncAfter(deadline: .now() + max(0, delay), execute: work)
+        return OLDispatchKeyframeTimer(work)
     }
 }

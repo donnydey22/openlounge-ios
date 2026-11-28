@@ -53,8 +53,13 @@ final class CallController: ObservableObject {
 
     // incoming card (over App Lock only; otherwise CallKit or the page ring)
     @Published private(set) var incomingVisible = false
+    @Published private(set) var peerPresent = false
+    @Published private(set) var peerLeft = false
+    @Published private(set) var remoteFrame = false
     @Published var lockCovering = false
     private var incomingExpiry: DispatchWorkItem?
+    private var incomingInvitationId: String?
+    private var invitationIds: [String: String] = [:]
 
     var canToggleVideo: Bool { NativeMedia.shared.callId == callId && (phase == .connecting || phase == .active) }
 
@@ -65,22 +70,25 @@ final class CallController: ObservableObject {
 
     // MARK: inputs
 
-    func onPage(_ m: OLPageCallMessage) {
+    func onPage(_ m: OLPageCallMessage, invitationId: String? = nil) {
         switch m {
         case let .incoming(id, name, video, photo, expiresAt):
+            if let invitationId { invitationIds[id] = invitationId }
             names[id] = (name, photo.flatMap(Self.photoURL), video)
-            show(incoming: id, expiresAtMs: expiresAt ?? 0)
+            show(incoming: id, expiresAtMs: expiresAt ?? 0, invitationId: invitationId)
         case let .outgoing(id, name, video, photo):
+            if let invitationId { invitationIds[id] = invitationId }
             begin(id, name: name, photo: photo.flatMap(Self.photoURL), video: video)
         case let .answering(id, name, video, photo):
+            if let invitationId { invitationIds[id] = invitationId }
             let n = names[id]
             begin(id, name: name.isEmpty ? (n?.0 ?? peerName) : name,
                   photo: photo.flatMap(Self.photoURL) ?? n?.1,
                   video: video || (n?.2 ?? false))
         case let .ended(id):
-            // Caller cancel / server timeout: the ring's pre-seeded link is already terminated upstream.
+            // Ring completion is invitation-scoped; the durable room remains available.
             _ = OLIncomingBannerPolicy.transition(callId: id, action: .callerCancel)
-            dismissIncoming(callId: id)
+            dismissIncomingFromServer(callId: id, invitationId: invitationId)
         case .connected:
             break // only the server's lifecycle frames move the active call surface
         case let .muted(m):
@@ -122,18 +130,21 @@ final class CallController: ObservableObject {
 
     /// The single input of the three-banner stack: the server's lifecycle snapshot (engine leg socket, or the
     /// page's call:lifecycle relay of the backend call:state). Seq-ordered; stale and duplicate frames are dropped.
-    func observeLifecycle(callId id: String, _ l: OLCallLifecycle) {
+    func observeLifecycle(callId id: String, _ l: OLCallLifecycle, invitationId: String? = nil) {
+        if l.state == .terminal,
+           !OLIncomingBannerPolicy.dismisses(currentInvitation: invitationIds[id], terminalInvitation: invitationId) { return }
         guard !id.isEmpty, OLCallLifecycle.newer(latest[id], l) else { return }
         latest[id] = l
-        CallCenter.shared.onLifecycle(callId: id, l) // CallKit banner, same frame
+        CallCenter.shared.onLifecycle(callId: id, l, invitationId: invitationId) // CallKit banner, same frame
         if let d = OLCallFlow.pageDetail(callId: id, l) { host?.dispatchNativeCall(d) } // seven states back to the page
         if l.state == .terminal {
-            if id == incomingCallId { dismissIncoming(callId: id) }
+            if id == incomingCallId { dismissIncomingFromServer(callId: id, invitationId: invitationId) }
             metadataPrune[id]?.cancel()
             let prune = DispatchWorkItem { [weak self] in
                 guard let self, self.callId != id || !self.visible else { return }
                 self.latest[id] = nil
                 self.names[id] = nil
+                self.invitationIds[id] = nil
                 self.linkIds.remove(id)
                 self.metadataPrune[id] = nil
             }
@@ -177,6 +188,9 @@ final class CallController: ObservableObject {
         localVideoView = nil
         remoteVideoOn = false
         remoteMuted = false
+        peerPresent = false
+        peerLeft = false
+        remoteFrame = false
         cameraOn = false
     }
 
@@ -185,6 +199,30 @@ final class CallController: ObservableObject {
         incomingExpiry?.cancel()
         incomingExpiry = nil
         incomingVisible = false
+        incomingInvitationId = nil
+    }
+
+    private func dismissIncomingFromServer(callId id: String, invitationId: String?) {
+        guard OLIncomingBannerPolicy.dismisses(currentInvitation: incomingInvitationId, terminalInvitation: invitationId) else { return }
+        dismissIncoming(callId: id)
+    }
+
+    func setPeer(callId id: String, present: Bool, left: Bool = false) {
+        guard id == callId else { return }
+        let returned = present && !peerPresent
+        peerPresent = present
+        peerLeft = present ? false : left
+        if !present || returned { remoteFrame = false }
+        if !present { remoteVideoView = nil; remoteVideoOn = false }
+        tick()
+    }
+
+    func remoteFrameRendered(callId id: String) {
+        guard id == callId else { return }
+        peerPresent = true
+        peerLeft = false
+        remoteFrame = true
+        tick()
     }
 
     // MARK: buttons
@@ -278,8 +316,9 @@ final class CallController: ObservableObject {
 
     // MARK: state
 
-    private func show(incoming id: String, expiresAtMs: Double) {
+    private func show(incoming id: String, expiresAtMs: Double, invitationId: String?) {
         incomingCallId = id
+        incomingInvitationId = invitationId
         let n = names[id]
         if !visible { peerName = n?.0 ?? ""; peerPhoto = n?.1; video = n?.2 ?? false }
         incomingVisible = true
@@ -308,6 +347,9 @@ final class CallController: ObservableObject {
             muted = false
             remoteVideoOn = false
             remoteMuted = false
+            peerPresent = false
+            peerLeft = false
+            remoteFrame = false
             remoteVideoView = nil
             localVideoView = nil
             facingFront = true
@@ -327,6 +369,7 @@ final class CallController: ObservableObject {
         incomingExpiry?.cancel()
         incomingExpiry = nil
         incomingVisible = false
+        incomingInvitationId = nil
         startPresencePeek()
         if let l = latest[id] { apply(l) } else { tick() } // blank status until the server's first frame
     }
@@ -345,7 +388,9 @@ final class CallController: ObservableObject {
         let secs = activeAt.map { Int(Date().timeIntervalSince($0)) } ?? 0
         if failed || endedCard { return }
         if reconnecting && live { statusText = "Reconnecting…"; return }
-        statusText = live ? OLCallFlow.timer(secs) : OLCallFlow.statusText(screen, reason: nil, waitingLink: link && engineUp, peer: peerName)
+        let presenceText = OLCallFlow.statusText(screen, reason: nil, waitingLink: link && engineUp, peer: peerName,
+                                                peerPresent: peerPresent, peerLeft: peerLeft, remoteFrame: remoteFrame)
+        statusText = live && presenceText.isEmpty ? OLCallFlow.timer(secs) : presenceText
     }
 
     private func finish() {

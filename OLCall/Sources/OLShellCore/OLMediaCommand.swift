@@ -12,6 +12,7 @@ public enum OLMediaCommand: Equatable {
     case restartIce
     case signalConnected
     case videoLayout
+    case callEntry
     case unknown(String)
 
     public static func parse(_ c: [String: OLJSON]) -> OLMediaCommand? {
@@ -31,6 +32,7 @@ public enum OLMediaCommand: Equatable {
         case "restartIce": return .restartIce
         case "signalConnected": return .signalConnected
         case "videoLayout": return .videoLayout
+        case "callEntry": return .callEntry
         default: return .unknown(op)
         }
     }

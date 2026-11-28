@@ -13,6 +13,11 @@
 import Foundation
 
 public enum OLCallFlow {
+    /// DM video entry uses the page's existing call:link -> call:join/ring socket sequence. NativeMedia only supplies
+    /// device connectivity and this common bounded retry policy; it never creates a second signaling client.
+    public static let entryRetryDelaysMs = [300, 1000, 2000]
+    public static let entryOfflineMessage = "You're offline"
+
     public enum Screen: String, CaseIterable { case ringing, answering, joining, connecting, active, ended, failed }
 
     /// BaoTime tints, same values as web calls.module.css tint_* and Android NativeCallFlow.Tone (0xRRGGBB).
@@ -40,9 +45,18 @@ public enum OLCallFlow {
 
     /// A call link whose own leg is up while the server still says connecting (the other person has not joined):
     /// "Waiting for <first name>…", the same words as the web page and Android (t6093u).
-    public static func statusText(_ s: Screen?, reason: OLCallLifecycle.Reason? = nil, waitingLink: Bool, peer: String) -> String {
-        if waitingLink, s == .connecting || s == .joining || s == .answering { return waitingFor(peer) }
+    public static func statusText(_ s: Screen?, reason: OLCallLifecycle.Reason? = nil, waitingLink: Bool, peer: String,
+                                  peerPresent: Bool = false, peerLeft: Bool = false, remoteFrame: Bool = false) -> String {
+        if waitingLink && !peerPresent { return peerLeft ? "\(firstName(peer)) left" : waitingFor(peer) }
+        if waitingLink && !remoteFrame, s == .connecting || s == .joining || s == .answering || s == .active {
+            return "Connecting video…"
+        }
         return statusText(s, reason: reason)
+    }
+
+    private static func firstName(_ peer: String) -> String {
+        let first = peer.trimmingCharacters(in: .whitespaces).split(separator: " ").first.map(String.init) ?? ""
+        return first.isEmpty ? "they" : first
     }
 
     public static func waitingFor(_ peer: String) -> String {

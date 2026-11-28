@@ -39,6 +39,22 @@ final class OLCallFlowTests: XCTestCase {
         XCTAssertEqual(OLCallFlow.timer(65), "1:05")
     }
 
+    func testHeaderEntryRecoveryPolicy() {
+        XCTAssertEqual(OLCallFlow.entryRetryDelaysMs, [300, 1000, 2000])
+        XCTAssertEqual(OLCallFlow.entryOfflineMessage, "You're offline")
+        // The entry policy never manufactures a ring or a second room. Ringing still comes from the server snapshot.
+        XCTAssertEqual(OLCallFlow.screen(for: lc("ringing")), .ringing)
+        XCTAssertEqual(OLCallFlow.screen(for: lc("joining_url")), .joining)
+    }
+
+    func testActiveLinkStatusFollowsPresenceAndFirstFrame() {
+        XCTAssertEqual(OLCallFlow.statusText(.active, waitingLink: true, peer: "Sam D", peerPresent: false), "Waiting for Sam…")
+        XCTAssertEqual(OLCallFlow.statusText(.active, waitingLink: true, peer: "Sam D", peerPresent: false, peerLeft: true), "Sam left")
+        XCTAssertEqual(OLCallFlow.statusText(.active, waitingLink: true, peer: "Sam D", peerPresent: true), "Connecting video…")
+        XCTAssertEqual(OLCallFlow.statusText(.active, waitingLink: true, peer: "Sam D", peerPresent: true, remoteFrame: true), "")
+        XCTAssertEqual(OLCallFlow.statusText(.connecting, waitingLink: true, peer: "Sam D"), "Waiting for Sam…")
+    }
+
     func testTonesAndPulses() {
         XCTAssertEqual(OLCallFlow.tone(.ringing).from, 0x4338CA)
         XCTAssertEqual(OLCallFlow.tone(.active).to, 0x059669)

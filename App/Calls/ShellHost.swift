@@ -14,6 +14,8 @@ protocol ShellHost: AnyObject {
     func answerInPage(callId: String)
     /// A call needs the app in front of App Lock.
     func unlockForCall()
+    /// NWPathMonitor's current device state for the DM video get-or-create/ring entry policy.
+    func callEntryOnline() -> Bool
     /// Read-only peek of the page's existing call-screen presence (`data-presence`), if any.
     func peekCallPresence(_ done: @escaping (String?) -> Void)
     /// Read-only peek of the page call-screen profile photo src (the person's current profile photo).
@@ -23,6 +25,7 @@ protocol ShellHost: AnyObject {
 }
 
 extension ShellHost {
+    func callEntryOnline() -> Bool { true }
     func peekCallPresence(_ done: @escaping (String?) -> Void) { done(nil) }
     func peekCallPhoto(_ done: @escaping (String?) -> Void) { done(nil) }
     func peekCallName(_ done: @escaping (String?) -> Void) { done(nil) }
