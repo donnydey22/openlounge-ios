@@ -68,6 +68,17 @@ final class OLKeyframeOnJoinTests: XCTestCase {
         XCTAssertEqual(sent, [0.250, 1.300, 2.400])
     }
 
+    func testVideoOnRequestCoalescesWithTheDueJoinRequestAndAddsNoTrailingSend() {
+        let clock = Clock()
+        var sent: [TimeInterval] = []
+        let plan = OLKeyframeOnJoin(send: { sent.append(clock.now) }, clock: clock)
+        plan.update(transportUp: true, peerPresent: true)
+        clock.advance(to: 0.250)
+        plan.peerVideoOn()
+        clock.advance(to: 10)
+        XCTAssertEqual(sent, [0.250, 1.300, 2.400], "one send covers every due request; no drift, no fourth request")
+    }
+
     func testAllThreeJoinRequestsWithoutAFrame() {
         let clock = Clock()
         var sent: [TimeInterval] = []

@@ -14,6 +14,8 @@ public protocol OLKeyframeClock {
 public final class OLKeyframeOnJoin {
     public static let delays: [TimeInterval] = [0.250, 1.300, 2.400]
     public static let minimumGap: TimeInterval = 1.050
+    /// Timer/clock rounding slack when deciding which targets one send covers.
+    static let dueTolerance: TimeInterval = 0.000_5
 
     private let send: () -> Void
     private let clock: OLKeyframeClock
@@ -78,8 +80,11 @@ public final class OLKeyframeOnJoin {
             guard let self else { return }
             self.timer = nil
             guard !self.stopped, !self.rendered, self.transportUp, self.peerPresent else { return }
-            self.targets.removeFirst()
-            self.lastSent = self.clock.now
+            // One request satisfies every target already due. Dropping only the first left a due target behind,
+            // which re-armed at lastSent + gap and slid the rest of the plan (2.4 s -> 2.35 s -> 3.4 s).
+            let sentAt = self.clock.now
+            self.targets.removeAll { $0 <= sentAt + Self.dueTolerance }
+            self.lastSent = sentAt
             self.send()
             self.schedule()
         }
