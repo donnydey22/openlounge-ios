@@ -24,8 +24,8 @@ final class OLCallFlowTests: XCTestCase {
 
     func testWordingMatchesAndroid() {
         XCTAssertEqual(OLCallFlow.statusText(.ringing), "Ringing…")
-        XCTAssertEqual(OLCallFlow.statusText(.answering), "Connecting…")
-        XCTAssertEqual(OLCallFlow.statusText(.connecting), "Connecting…")
+        XCTAssertEqual(OLCallFlow.statusText(.answering), "Joining…")
+        XCTAssertEqual(OLCallFlow.statusText(.connecting), "Joining…")
         XCTAssertEqual(OLCallFlow.statusText(.joining), "Joining…")
         XCTAssertEqual(OLCallFlow.statusText(.active), "")
         XCTAssertEqual(OLCallFlow.statusText(nil), "")
@@ -61,8 +61,8 @@ final class OLCallFlowTests: XCTestCase {
         XCTAssertEqual(OLCallFlow.tone(.failed).to, 0xB91C1C)
         XCTAssertEqual(OLCallFlow.tone(.ended).from, 0x1E293B)
         XCTAssertEqual(OLCallFlow.pulseMs(.ringing), 2400)
-        XCTAssertEqual(OLCallFlow.pulseMs(.joining), 1100)
-        XCTAssertEqual(OLCallFlow.pulseMs(.connecting), 1100)
+        XCTAssertEqual(OLCallFlow.pulseMs(.joining), 0)
+        XCTAssertEqual(OLCallFlow.pulseMs(.connecting), 0)
         XCTAssertEqual(OLCallFlow.pulseMs(.active), 0)
     }
 
@@ -109,5 +109,34 @@ final class OLCallFlowTests: XCTestCase {
         XCTAssertEqual(d["seq"] as? Int64, 3)
         XCTAssertEqual(OLCallFlow.PageState.allCases.map(\.rawValue),
                        ["Ringing", "Answering", "JoiningUrl", "Connecting", "Active", "Failed", "Terminal"])
+    }
+
+    // Donny 12:54 MST Nov 29: no standalone "Connecting…" screen on any path; every live state is the in-room UI.
+    func testNoConnectingScreenOnAnyPath() {
+        for s in OLCallFlow.Screen.allCases {
+            for link in [false, true] { for present in [false, true] {
+                let t = OLCallFlow.statusText(s, waitingLink: link, peer: "Keiko Dey", peerPresent: present)
+                XCTAssertNotEqual(t, "Connecting…", "\(s) link=\(link) present=\(present)")
+            } }
+            XCTAssertNotEqual(OLCallFlow.statusText(s), "Connecting…")
+        }
+        // header video: caller ringing, then the accepted callee's answering/connecting; links: joining/connecting
+        XCTAssertEqual(OLCallFlow.statusText(.answering, waitingLink: false, peer: "Keiko Dey"), "Waiting for Keiko…")
+        XCTAssertEqual(OLCallFlow.statusText(.connecting, waitingLink: false, peer: "Keiko Dey"), "Waiting for Keiko…")
+        XCTAssertEqual(OLCallFlow.statusText(.joining, waitingLink: false, peer: "Keiko Dey"), "Waiting for Keiko…")
+        XCTAssertEqual(OLCallFlow.statusText(.ringing, waitingLink: false, peer: "Keiko Dey"), "Ringing…")
+    }
+
+    func testEveryLiveStateLandsInRoomUI() {
+        for s in [OLCallFlow.Screen.ringing, .answering, .joining, .connecting, .active] {
+            XCTAssertTrue(OLCallFlow.inRoomUI(s), "\(s)")
+            // the in-room stage: self-view PiP with the camera on, before any media
+            let st = OLStageLayout.of(live: OLCallFlow.inRoomUI(s), card: false, remoteVideoOn: false, cameraOn: true, remoteMuted: false)
+            XCTAssertEqual(st.pip, .myCamera, "\(s)")
+        }
+        for s in [OLCallFlow.Screen.ended, .failed] { XCTAssertFalse(OLCallFlow.inRoomUI(s)) }
+        XCTAssertFalse(OLCallFlow.inRoomUI(nil))
+        // the lifecycle mapping (FSM) is unchanged
+        XCTAssertEqual(OLCallFlow.screen(for: lc("connecting")), .connecting)
     }
 }

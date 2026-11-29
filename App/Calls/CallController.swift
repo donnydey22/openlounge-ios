@@ -47,6 +47,8 @@ final class CallController: ObservableObject {
     @Published private(set) var screen: OLCallFlow.Screen?
     /// Full call UI (row, timer, video, minimize) only while the server says in_room.
     var live: Bool { screen == .active }
+    /// Meet-style: every non-terminal surface draws the in-room UI (OLCallFlow.inRoomUI). Media still starts on `live`.
+    var inRoomUI: Bool { OLCallFlow.inRoomUI(screen) }
     /// Latest frame per call, so a frame that lands before call:outgoing / answering is applied on begin.
     private var latest: [String: OLCallLifecycle] = [:]
     private var metadataPrune: [String: DispatchWorkItem] = [:]

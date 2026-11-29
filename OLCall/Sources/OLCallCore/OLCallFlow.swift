@@ -5,9 +5,9 @@
 //
 //   idle        -> no surface
 //   ringing     -> ringing     "Ringing…"
-//   answering   -> answering   "Connecting…"
+//   answering   -> answering   "Waiting for <first name>…" (in-room UI; no standalone Connecting screen, Donny 12:54 MST Nov 29)
 //   joining_url -> joining     "Joining…"   (link door, no Ringing)
-//   connecting  -> connecting  "Connecting…"
+//   connecting  -> connecting  "Waiting for <first name>…" (in-room UI)
 //   in_room     -> active      timer        (InRoom internally, the active layout on screen)
 //   terminal    -> failed (reason failed: failure banner + Call again) or ended (reason text)
 import Foundation
@@ -19,6 +19,17 @@ public enum OLCallFlow {
     public static let entryOfflineMessage = "You're offline"
 
     public enum Screen: String, CaseIterable { case ringing, answering, joining, connecting, active, ended, failed }
+
+    /// Meet-style room (Donny 12:54 MST Nov 29 2026): every live call surface — the DM header video caller from the first
+    /// tap (ringing), the accepted callee (answering / connecting) and both link doors (joining) — IS the in-room UI:
+    /// self-view, the full control row, waiting/ringing words in the room. There is no separate pre-room
+    /// "Connecting…" card. Display only: the server lifecycle and every transition stay exactly as they were.
+    public static func inRoomUI(_ s: Screen?) -> Bool {
+        switch s {
+        case .ringing, .answering, .joining, .connecting, .active: return true
+        case .ended, .failed, .none: return false
+        }
+    }
 
     /// BaoTime tints, same values as web calls.module.css tint_* and Android NativeCallFlow.Tone (0xRRGGBB).
     public enum Tone: Equatable {
@@ -51,6 +62,8 @@ public enum OLCallFlow {
         if waitingLink && !remoteFrame, s == .connecting || s == .joining || s == .answering || s == .active {
             return "Connecting video…"
         }
+        // in-room waiting words for an accepted ring or a link door whose own leg is not up yet (never "Connecting…")
+        if s == .answering || s == .joining || s == .connecting { return waitingFor(peer) }
         return statusText(s, reason: reason)
     }
 
@@ -67,8 +80,7 @@ public enum OLCallFlow {
     public static func statusText(_ s: Screen?, reason: OLCallLifecycle.Reason? = nil) -> String {
         switch s {
         case .ringing: return "Ringing…"
-        case .answering, .connecting: return "Connecting…"
-        case .joining: return "Joining…"
+        case .answering, .connecting, .joining: return "Joining…"
         case .failed: return "Call failed"
         case .ended: return endedText(reason)
         case .active, .none: return ""
@@ -99,7 +111,8 @@ public enum OLCallFlow {
     public static func pulseMs(_ s: Screen?) -> Int {
         switch s {
         case .ringing: return 2400
-        case .answering, .joining, .connecting: return 1100
+        // in-room states do not pulse like a pre-room card (only the outgoing ring does)
+        case .answering, .joining, .connecting: return 0
         default: return 0
         }
     }

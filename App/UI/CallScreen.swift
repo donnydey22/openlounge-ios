@@ -19,14 +19,16 @@ struct CallScreen: View {
     /// t6106u: one display rule with web / Android (OLStageLayout).
     var stage: OLStageLayout {
         // A durable link keeps the avatar up until an actual remote frame, never an empty video surface.
-        .of(live: call.live, card: call.failed || call.endedCard,
+        // Meet-style (Donny 12:54 MST Nov 29): the room layout (self-view PiP) from the first moment, not only once live.
+        .of(live: call.inRoomUI, card: call.failed || call.endedCard,
             remoteVideoOn: call.remoteVideoOn && (!call.link || call.remoteFrame),
             cameraOn: call.cameraOn, remoteMuted: call.remoteMuted)
     }
     var videoStage: Bool { stage.big == .theirVideo }
     var selfPip: Bool { stage.pip != .none }
     /// Calling / Ringing / Connecting: avatar, name, status and the in-call row (Speaker / Mute / End call).
-    var preAnswer: Bool { !call.failed && !call.endedCard && !call.live }
+    /// No live surface yet (no server state): the reduced row. Every live call state uses the in-room UI (inRoomUI).
+    var preAnswer: Bool { !call.failed && !call.endedCard && !call.inRoomUI }
     /// Failure or end card: no bottom row (its space stays reserved), Close top-right.
     var cardOnly: Bool { call.failed || call.endedCard }
 
@@ -230,7 +232,7 @@ struct CallScreen: View {
             // Audio in-call: Speaker / Mute / End call. Video / Flip only on the video stage.
             RoundButton(label: "Speaker",
                         glyph: call.speakerOn ? "ol_call_speaker" : "ol_call_speaker_off",
-                        on: call.speakerOn) { call.toggleSpeaker() }
+                        on: call.speakerOn, enabled: call.engineUp || call.live) { call.toggleSpeaker() }
             if call.cameraOn {
                 RoundButton(label: "Flip", glyph: "ol_call_flip") { call.flip() }
             }
@@ -242,7 +244,7 @@ struct CallScreen: View {
             }
             RoundButton(label: call.muted ? "Unmute" : "Mute",
                         glyph: call.muted ? "ol_call_mic_off" : "ol_call_mic",
-                        on: call.muted) { call.toggleMute() }
+                        on: call.muted, enabled: call.engineUp || call.live) { call.toggleMute() }
             RoundButton(label: "End call", glyph: "ol_call_end", fill: OLColor.end) { call.end() }
         }
         .padding(.horizontal, OLMetric.rowPad)
