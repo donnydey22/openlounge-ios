@@ -55,7 +55,7 @@ public enum OLIncomingBannerPolicy {
     }
 
     public static func transition(callId: String, action: OLIncomingBannerAction) -> OLIncomingBannerTransition {
-        return OLIncomingBannerTransition(callId: callId, accepts: accept,
+        return OLIncomingBannerTransition(callId: callId, accepts: action == .accept,
                                           terminatesLink: false, stopsRing: true)
     }
 

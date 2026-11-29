@@ -24,3 +24,7 @@ tap -> permission gate -> backend call control (start / accept -> CallMedia {url
 - **UI:** the call screen layout, design tokens, squircle and avatar come from the first Open Lounge call UI in this repository's history: `d6135f0` (2026-11-04, call screen), `9c851a0` (2026-11-04, squircle avatar) and `325110e` (2026-10-14, incoming card).
 
 CI (`.github/workflows/ios.yml`) runs `ci/clean-slate.sh`, then the OLCall unit tests on a simulator, then unsigned app builds for the simulator and a device, then `ci/dup-classes.sh`. The run fails if any step fails.
+
+## Known D-2 verification risk
+
+After a device acknowledges an incoming invitation, the server suppresses a background re-push while that same socket remains connected within the ring window. If iOS then backgrounds the app and the acknowledged native banner is no longer visible, the user can receive no additional alert for that invitation. Verify this transition on a physical device; if the banner is not visible on return, re-arm one ordinary background notification without issuing another VoIP/CallKit ring.

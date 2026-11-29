@@ -231,6 +231,13 @@ final class OLShellPolicyTests: XCTestCase {
         XCTAssertEqual(q.drain(), [])
     }
 
+    func testCallJoinedUsesRegularPushAndNeverRings() {
+        let payload = ["type": "call_joined", "callId": "c1", "by": "u1", "url": "/call/c1"]
+        XCTAssertTrue(OLForegroundPush.shouldForward(payload))
+        XCTAssertEqual(OLForegroundPush.openPath(payload), "/call/c1")
+        XCTAssertNil(OLIncomingRing.parse(payload))
+    }
+
     func testCallPhase() {
         XCTAssertEqual(OLCallPhase.from(.outgoing(callId: "c", name: "", video: false, photo: nil)), .calling)
         XCTAssertEqual(OLCallPhase.from(.answering(callId: "c", name: "", video: false, photo: nil)), .connecting)
