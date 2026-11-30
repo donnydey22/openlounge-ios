@@ -17,13 +17,15 @@ struct CallScreen: View {
     /// Meet-style (t6093u): the big tile is the other person's video; with their camera off it is their avatar (the
     /// normal call card) and this phone's camera stays the PiP.
     /// t6106u: one display rule with web / Android (OLStageLayout).
-    var stage: OLStageLayout {
-        // A durable link keeps the avatar up until an actual remote frame, never an empty video surface.
+    /// Round 6 C: the first-frame rule lives only in OLStageLayout.screen (the inline 6df11d9 gate was deleted).
+    var screen: OLStageScreen {
         // Meet-style (Donny 12:54 MST Nov 29): the room layout (self-view PiP) from the first moment, not only once live.
-        .of(live: call.inRoomUI, card: call.failed || call.endedCard,
-            remoteVideoOn: call.remoteVideoOn && (!call.link || call.remoteFrame),
-            cameraOn: call.cameraOn, remoteMuted: call.remoteMuted)
+        OLStageLayout.screen(live: call.inRoomUI, card: call.failed || call.endedCard,
+                             remoteVideoOn: call.remoteVideoOn, link: call.link, remoteFrame: call.remoteFrame,
+                             cameraOn: call.cameraOn, remoteMuted: call.remoteMuted,
+                             hasRemoteView: call.remoteVideoView != nil)
     }
+    var stage: OLStageLayout { screen.layout }
     var videoStage: Bool { stage.big == .theirVideo }
     var selfPip: Bool { stage.pip != .none }
     /// Calling / Ringing / Connecting: avatar, name, status and the in-call row (Speaker / Mute / End call).
@@ -41,8 +43,7 @@ struct CallScreen: View {
                 } else {
                     // Round 6 C: their camera is on but no frame drawn yet -> their surface renders under the opaque
                     // backdrop (it must be in a window to draw / count the first frame; see OLStageLayout).
-                    if OLStageLayout.mountRemoteUnderAvatar(stage: stage, remoteVideoOn: call.remoteVideoOn, hasRemoteView: call.remoteVideoView != nil),
-                       !(swap && selfPip), let remote = call.remoteVideoView {
+                    if screen.remoteUnderAvatar, !(swap && selfPip), let remote = call.remoteVideoView {
                         VideoSurface(view: remote).ignoresSafeArea().allowsHitTesting(false)
                     }
                     CallBackdrop(name: call.peerName, photoURL: call.peerPhoto)

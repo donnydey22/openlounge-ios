@@ -206,7 +206,7 @@ final class CallCenter: NSObject, CXProviderDelegate, PKPushRegistryDelegate {
                 do { try s.setCategory(.playback, mode: .default) } catch { NSLog("[OL] ringtonePrepare setCategory failed: \(error)") }
             }
         case .muted, .audioRoute, .ringbackStop:
-            break // in-call UI cues, and ringback is the page's own <audio> (no native ringback on iOS)
+            break // in-call UI cues; the caller ringback is CallTones (CallController.onRingOut / .ringbackStop)
         }
     }
 
