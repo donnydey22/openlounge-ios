@@ -77,6 +77,10 @@ final class CallController: ObservableObject {
     @Published private(set) var incomingVisible = false
     @Published private(set) var peerPresent = false
     @Published private(set) var peerLeft = false
+    /// t6350u: the server's offline notice (app kill / network loss, not an End): "<name> disconnected · waiting".
+    @Published private(set) var peerDropped = false
+    /// t6350u: the other person left or dropped while this phone stays in the live room → dimmed avatar, no timer.
+    var peerGone: Bool { link && engineUp && !peerPresent && (peerLeft || peerDropped) }
     @Published private(set) var remoteFrame = false
     @Published var lockCovering = false
     private var incomingExpiry: DispatchWorkItem?
@@ -259,6 +263,7 @@ final class CallController: ObservableObject {
         remoteMuted = false
         peerPresent = false
         peerLeft = false
+        peerDropped = false
         remoteFrame = false
         cameraOn = false
     }
@@ -283,6 +288,7 @@ final class CallController: ObservableObject {
         if returned, visible, CallTones.isPostRoom(id) { CallTones.shared.playJoinChime() }
         peerPresent = present
         peerLeft = present ? false : left
+        peerDropped = !present && !left
         if !present || returned { remoteFrame = false }
         if !present { remoteVideoView = nil; remoteVideoOn = false }
         tick()
@@ -292,6 +298,7 @@ final class CallController: ObservableObject {
         guard id == callId else { return }
         peerPresent = true
         peerLeft = false
+        peerDropped = false
         remoteFrame = true
         if ringOut != nil, screen == .active { releaseRingOut() }
         tick()
@@ -405,6 +412,7 @@ final class CallController: ObservableObject {
             remoteMuted = false
             peerPresent = false
             peerLeft = false
+            peerDropped = false
             remoteFrame = false
             remoteVideoView = nil
             localVideoView = nil
@@ -451,7 +459,8 @@ final class CallController: ObservableObject {
         if failed { return }
         if reconnecting && live { statusText = "Reconnecting…"; return }
         let presenceText = OLCallFlow.statusText(screen, reason: nil, waitingLink: link && engineUp, peer: peerName,
-                                                peerPresent: peerPresent, peerLeft: peerLeft, remoteFrame: remoteFrame)
+                                                peerPresent: peerPresent, peerLeft: peerLeft, remoteFrame: remoteFrame,
+                                                peerDropped: peerDropped)
         // t6318u: their photo tile with no words until their first frame (never "Connecting video…"), then video + timer
         if remoteVideoOn, OLCallFlow.awaitingFirstFrame(screen, waitingLink: link && engineUp, peerPresent: peerPresent, remoteFrame: remoteFrame) {
             statusText = ""; return

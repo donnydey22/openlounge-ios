@@ -62,5 +62,10 @@ final class OLStageLayoutTests: XCTestCase {
         XCTAssertTrue(ctl.contains("func end() {\n        let id = callId\n        finish()"), "End clears the UI first")
         let center = try String(contentsOf: root.appendingPathComponent("App/Calls/CallCenter.swift"), encoding: .utf8)
         XCTAssertFalse(center.contains("ringback is the page's own"), "stale pre-round-6 ringback note")
+        // t6350u: the server's call:peer (End = left, app kill / network loss = offline) flips the remaining side to a
+        // waiting state with a dimmed avatar and no timer; rejoin flips back
+        XCTAssertTrue(ctl.contains("peerDropped = !present && !left"))
+        XCTAssertTrue(ctl.contains("peerDropped: peerDropped)"))
+        XCTAssertTrue(src.contains(".opacity(call.peerGone ? 0.45 : 1)"))
     }
 }

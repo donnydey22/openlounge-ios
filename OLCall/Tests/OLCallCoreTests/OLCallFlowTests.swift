@@ -49,7 +49,10 @@ final class OLCallFlowTests: XCTestCase {
 
     func testActiveLinkStatusFollowsPresenceAndFirstFrame() {
         XCTAssertEqual(OLCallFlow.statusText(.active, waitingLink: true, peer: "Sam D", peerPresent: false), "Waiting for Sam…")
-        XCTAssertEqual(OLCallFlow.statusText(.active, waitingLink: true, peer: "Sam D", peerPresent: false, peerLeft: true), "Sam left")
+        XCTAssertEqual(OLCallFlow.statusText(.active, waitingLink: true, peer: "Sam D", peerPresent: false, peerLeft: true), "Sam left · waiting")
+        // t6350u: app kill / network loss (server offline notice) = disconnected · waiting; rejoin = timer again
+        XCTAssertEqual(OLCallFlow.statusText(.active, waitingLink: true, peer: "Sam D", peerPresent: false, peerDropped: true), "Sam disconnected · waiting")
+        XCTAssertEqual(OLCallFlow.statusText(.active, waitingLink: true, peer: "Sam D", peerPresent: true, remoteFrame: true, peerDropped: false), "")
         // t6318u: present before the first frame = their photo tile, no words (never "Connecting video…")
         XCTAssertEqual(OLCallFlow.statusText(.active, waitingLink: true, peer: "Sam D", peerPresent: true), "")
         XCTAssertTrue(OLCallFlow.awaitingFirstFrame(.active, waitingLink: true, peerPresent: true, remoteFrame: false))

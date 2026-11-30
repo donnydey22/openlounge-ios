@@ -103,8 +103,15 @@ public enum OLCallFlow {
     /// A call link whose own leg is up while the server still says connecting (the other person has not joined):
     /// "Waiting for <first name>…", the same words as the web page and Android (t6093u).
     public static func statusText(_ s: Screen?, reason: OLCallLifecycle.Reason? = nil, waitingLink: Bool, peer: String,
-                                  peerPresent: Bool = false, peerLeft: Bool = false, remoteFrame: Bool = false) -> String {
-        if waitingLink && !peerPresent { return peerLeft ? "\(firstName(peer)) left" : waitingFor(peer) }
+                                  peerPresent: Bool = false, peerLeft: Bool = false, remoteFrame: Bool = false,
+                                  peerDropped: Bool = false) -> String {
+        // Donny t6350u: they ended (left) or their app / network went away (server offline notice, dropped): a clear
+        // waiting state, the timer stops, the room stays live so they can rejoin (their return flips back).
+        if waitingLink && !peerPresent {
+            if peerLeft { return "\(firstName(peer)) left · waiting" }
+            if peerDropped { return "\(firstName(peer)) disconnected · waiting" }
+            return waitingFor(peer)
+        }
         // Only in the server's in_room (both legs up) is the other person really there before their first frame.
         // Pre-room this phone's own leg coming up is not the peer (IPA 149: "Connecting video…" while still ringing).
         // Donny t6318u "no more connecting video ever": present before their first frame = their photo tile, no words.

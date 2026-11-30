@@ -165,6 +165,9 @@ struct CallScreen: View {
                         RingPulse()
                     }
                     Avatar(name: call.peerName, photoURL: call.peerPhoto, presence: call.peerPresence)
+                        // t6350u: they left / dropped → dimmed avatar under "<name> left · waiting" (timer stopped)
+                        .opacity(call.peerGone ? 0.45 : 1)
+                        .saturation(call.peerGone ? 0 : 1)
                 }
                 .padding(.bottom, OLMetric.avatarGap - 12)
             }
