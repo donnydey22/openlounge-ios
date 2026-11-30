@@ -31,6 +31,46 @@ public enum OLCallFlow {
         }
     }
 
+    /// Caller banner (Donny t6315u/t6316u/t6317u, Nov 29 2026, after the IPA 149 phone test): the DM header VIDEO caller
+    /// gets the same FaceTime-style drop-down banner the callee gets, over whatever screen they are on, while this leg
+    /// waits silently in the pre-seeded room. No call screen and no "Connecting…" until the server says in_room (both legs
+    /// up); then straight into the Meet-style room. Display only: the server FSM is unchanged. The page marks the header
+    /// tap (call:answering ring:true) and reports the ring (call:ringOut). ➕ / shared-link joins never carry ring:true.
+    /// Same policy as Android NativeCallFlow.RingOut.
+    public enum RingOut: Equatable { case pending, ringing, accepted }
+
+    /// call:ringOut state -> phase; nil = no banner (none / cancelled: the plain room). Outcomes: ringOutEndText.
+    public static func ringOutPhase(_ wire: String, current: RingOut?) -> RingOut? {
+        switch wire {
+        case "ringing": return .ringing
+        case "accepted": return .accepted
+        case "none", "cancelled": return nil
+        default: return current
+        }
+    }
+
+    /// The banner replaces the call screen until in_room. A failure still gets the full failure screen (Call again).
+    public static func ringOutBanner(_ r: RingOut?, _ s: Screen?, failed: Bool) -> Bool {
+        r != nil && !failed && s != .active
+    }
+
+    public static func ringOutEndText(_ wire: String, peer: String) -> String? {
+        switch wire {
+        case "missed": return "No answer"
+        case "declined":
+            let first = peer.trimmingCharacters(in: .whitespaces).split(separator: " ").first.map(String.init) ?? ""
+            return "\(first.isEmpty ? "They" : first) declined"
+        default: return nil
+        }
+    }
+
+    /// Banner subtitle: "Ringing…" until Accept, "Joining…" until in_room, then the ring's end words if it ended.
+    public static func ringOutStatus(_ r: RingOut?, _ s: Screen?, reason: OLCallLifecycle.Reason?, endText: String?) -> String {
+        if let endText { return endText }
+        if s == .ended { return endedText(reason) }
+        return r == .accepted ? "Joining…" : "Ringing…"
+    }
+
     /// BaoTime tints, same values as web calls.module.css tint_* and Android NativeCallFlow.Tone (0xRRGGBB).
     public enum Tone: Equatable {
         case initiating, connected, failed, ended
@@ -59,7 +99,9 @@ public enum OLCallFlow {
     public static func statusText(_ s: Screen?, reason: OLCallLifecycle.Reason? = nil, waitingLink: Bool, peer: String,
                                   peerPresent: Bool = false, peerLeft: Bool = false, remoteFrame: Bool = false) -> String {
         if waitingLink && !peerPresent { return peerLeft ? "\(firstName(peer)) left" : waitingFor(peer) }
-        if waitingLink && !remoteFrame, s == .connecting || s == .joining || s == .answering || s == .active {
+        // Only in the server's in_room (both legs up) is the other person really there before their first frame.
+        // Pre-room this phone's own leg coming up is not the peer (IPA 149: "Connecting video…" while still ringing).
+        if waitingLink && !remoteFrame, s == .active {
             return "Connecting video…"
         }
         // in-room waiting words for an accepted ring or a link door whose own leg is not up yet (never "Connecting…")

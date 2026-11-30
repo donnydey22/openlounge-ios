@@ -49,6 +49,19 @@ final class CallController: ObservableObject {
     var live: Bool { screen == .active }
     /// Meet-style: every non-terminal surface draws the in-room UI (OLCallFlow.inRoomUI). Media still starts on `live`.
     var inRoomUI: Bool { OLCallFlow.inRoomUI(screen) }
+    /// DM header video caller (OLCallFlow.RingOut, Donny t6315u-t6317u): the drop-down banner over the chat instead of the
+    /// call screen until the server says in_room. Set only from the page's ring flag / call:ringOut; display only.
+    @Published private(set) var ringOut: OLCallFlow.RingOut?
+    @Published private(set) var ringOutEnd: String?
+    @Published private(set) var ringOutEnded = false
+    /// What the call layer draws: the banner (true) or the call screen. Published for the host's touch-through frame.
+    @Published private(set) var ringOutBanner = false
+    private var ringOutIds: Set<String> = []
+    private var ringOutLinger: DispatchWorkItem?
+    private func refreshBanner() {
+        let b = visible && OLCallFlow.ringOutBanner(ringOut, screen, failed: failed)
+        if ringOutBanner != b { ringOutBanner = b }
+    }
     /// Latest frame per call, so a frame that lands before call:outgoing / answering is applied on begin.
     private var latest: [String: OLCallLifecycle] = [:]
     private var metadataPrune: [String: DispatchWorkItem] = [:]
@@ -128,6 +141,7 @@ final class CallController: ObservableObject {
     func markLink(callId id: String, fromJSON raw: String) {
         guard let d = raw.data(using: .utf8), let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return }
         if o["link"] as? Bool == true { linkIds.insert(id); if id == callId { link = true; tick() } }
+        if o["link"] as? Bool == true, o["ring"] as? Bool == true { ringOutIds.insert(id) } else { ringOutIds.remove(id) }
     }
 
     /// The single input of the three-banner stack: the server's lifecycle snapshot (engine leg socket, or the
@@ -168,10 +182,37 @@ final class CallController: ObservableObject {
         case .none: break
         case .ringing: setPhase(.calling)
         case .answering, .joining, .connecting: setPhase(.connecting)
-        case .active: setPhase(.active)
+        case .active: ringOut = nil; ringOutEnd = nil; ringOutIds.remove(callId); setPhase(.active)
         case .failed: showNetworkFailure(CallPresence.failMsg)
         case .ended: showEndCard(l.reason)
         }
+        refreshBanner()
+    }
+
+    /// Page call:ringOut {callId, state}: the header ring this tap started (ringing / accepted / declined / missed / none).
+    func onRingOut(callId id: String, state: String) {
+        guard visible, id == callId, ringOut != nil else { return }
+        if let words = OLCallFlow.ringOutEndText(state, peer: peerName) { ringOutEnd = words }
+        else { ringOut = OLCallFlow.ringOutPhase(state, current: ringOut) }
+        if ringOut == nil { ringOutIds.remove(id) }
+        refreshBanner()
+    }
+
+    /// Page call:ended for the banner's call: show the ring's end words briefly (FaceTime), or just go away on cancel.
+    /// The server's terminal frame normally ends the surface; this bounded linger only removes the banner.
+    func onPageEnded(callId id: String, reason: String?) {
+        guard visible, id == callId, ringOutBanner else { return }
+        ringOutLinger?.cancel()
+        let words = OLCallFlow.ringOutEndText(reason ?? "", peer: peerName) ?? ringOutEnd
+        let w = DispatchWorkItem { [weak self] in
+            guard let self, self.callId == id, self.ringOut != nil else { return }
+            self.finish()
+        }
+        ringOutLinger = w
+        guard let words else { DispatchQueue.main.async(execute: w); return }
+        ringOutEnd = words
+        ringOutEnded = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8, execute: w)
     }
 
     /// Mid-call media is reconnecting (this phone's engine, or the server `peer` frame for the other party).
@@ -362,6 +403,12 @@ final class CallController: ObservableObject {
             endedWork?.cancel()
             phase = .calling
         }
+        if callId != id || !visible {
+            ringOut = ringOutIds.contains(id) ? .pending : nil
+            ringOutEnd = nil
+            ringOutEnded = false
+            ringOutLinger?.cancel(); ringOutLinger = nil
+        }
         callId = id
         link = linkIds.contains(id)
         peerName = name.isEmpty ? "Open Lounge" : name
@@ -374,6 +421,7 @@ final class CallController: ObservableObject {
         incomingInvitationId = nil
         startPresencePeek()
         if let l = latest[id] { apply(l) } else { tick() } // blank status until the server's first frame
+        refreshBanner()
     }
 
     private func setPhase(_ p: OLCallPhase) {
@@ -397,6 +445,9 @@ final class CallController: ObservableObject {
 
     private func finish() {
         reconnecting = false
+        ringOutLinger?.cancel(); ringOutLinger = nil
+        ringOutIds.remove(callId)
+        ringOut = nil; ringOutEnd = nil; ringOutEnded = false
         endedWork?.cancel()
         endedWork = nil
         endedCard = false
@@ -412,6 +463,7 @@ final class CallController: ObservableObject {
         peerPresence = nil
         phase = .ended
         engineEnded(callId: callId)
+        refreshBanner()
     }
 
     /// Show the first-design failure screen instead of immediately dismissing the overlay.
@@ -428,6 +480,7 @@ final class CallController: ObservableObject {
         remoteVideoOn = false
         timer?.invalidate()
         timer = nil
+        refreshBanner()
     }
 
     func dismissFailed() {

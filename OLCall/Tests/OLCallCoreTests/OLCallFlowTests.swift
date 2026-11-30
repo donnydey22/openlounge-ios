@@ -55,6 +55,38 @@ final class OLCallFlowTests: XCTestCase {
         XCTAssertEqual(OLCallFlow.statusText(.connecting, waitingLink: true, peer: "Sam D"), "Waiting for Sam…")
     }
 
+    /// R6-CALLERBANNER (Donny t6315u-t6317u): DM header video caller = drop-down banner until in_room.
+    func testCallerBannerUntilInRoom() {
+        for s: OLCallFlow.Screen? in [nil, .ringing, .answering, .joining, .connecting, .ended] {
+            XCTAssertTrue(OLCallFlow.ringOutBanner(.pending, s, failed: false), "\(String(describing: s))")
+            XCTAssertTrue(OLCallFlow.ringOutBanner(.ringing, s, failed: false))
+            XCTAssertTrue(OLCallFlow.ringOutBanner(.accepted, s, failed: false))
+        }
+        XCTAssertFalse(OLCallFlow.ringOutBanner(.accepted, .active, failed: false)) // accept + both in the room -> room UI
+        XCTAssertFalse(OLCallFlow.ringOutBanner(.ringing, .connecting, failed: true)) // failure keeps its screen
+        XCTAssertFalse(OLCallFlow.ringOutBanner(nil, .connecting, failed: false)) // ➕ / shared link: no banner
+        XCTAssertNil(OLCallFlow.ringOutPhase("none", current: .pending))
+        XCTAssertNil(OLCallFlow.ringOutPhase("cancelled", current: .ringing))
+        XCTAssertEqual(OLCallFlow.ringOutPhase("accepted", current: .ringing), .accepted)
+        XCTAssertEqual(OLCallFlow.ringOutEndText("missed", peer: "Keiko 🦋"), "No answer")
+        XCTAssertEqual(OLCallFlow.ringOutEndText("declined", peer: "Keiko 🦋"), "Keiko declined")
+        XCTAssertNil(OLCallFlow.ringOutEndText("cancelled", peer: "Keiko"))
+        for s: OLCallFlow.Screen? in [nil, .joining, .connecting] {
+            let t = OLCallFlow.ringOutStatus(.ringing, s, reason: nil, endText: nil)
+            XCTAssertEqual(t, "Ringing…"); XCTAssertFalse(t.contains("Connecting"))
+            XCTAssertFalse(OLCallFlow.ringOutStatus(.accepted, s, reason: nil, endText: nil).contains("Connecting"))
+        }
+        XCTAssertEqual(OLCallFlow.ringOutStatus(.ringing, .ended, reason: .disconnected, endText: "No answer"), "No answer")
+    }
+
+    /// IPA 149 root cause: this phone's own leg up was taken as the peer being present -> "Connecting video…" pre-room.
+    func testNoConnectingVideoBeforeInRoom() {
+        for s: OLCallFlow.Screen in [.ringing, .answering, .joining, .connecting] {
+            let t = OLCallFlow.statusText(s, waitingLink: true, peer: "Keiko 🦋", peerPresent: true)
+            XCTAssertFalse(t.contains("Connecting"), "\(s): \(t)")
+        }
+    }
+
     func testTonesAndPulses() {
         XCTAssertEqual(OLCallFlow.tone(.ringing).from, 0x4338CA)
         XCTAssertEqual(OLCallFlow.tone(.active).to, 0x059669)

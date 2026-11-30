@@ -109,6 +109,9 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
         callHost.view.isHidden = true
         call.$visible.combineLatest(call.$incomingVisible).receive(on: RunLoop.main)
             .sink { [weak self] v, i in self?.callHost.view.isHidden = !(v || i); self?.raiseCovers() }.store(in: &bag)
+        // Caller banner (R6-CALLERBANNER): only the pill's strip is covered, so the chat under it stays touchable.
+        call.$ringOutBanner.combineLatest(call.$incomingVisible).receive(on: RunLoop.main)
+            .sink { [weak self] b, i in self?.layoutCallHost(bannerOnly: b && !i) }.store(in: &bag)
 
         showLaunch()
         wireServices()
@@ -121,6 +124,25 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
     }
 
     override var preferredStatusBarStyle: UIStatusBarStyle { light ? .darkContent : .lightContent }
+
+    private var callHostBannerOnly = false
+    private func layoutCallHost(bannerOnly: Bool) {
+        callHostBannerOnly = bannerOnly
+        guard let v = callHost?.view else { return }
+        if bannerOnly {
+            // safe-area top + 8 pt + 72 pt pill (12 + 48 + 12) + 8 pt
+            v.frame = CGRect(x: 0, y: 0, width: view.bounds.width, height: view.safeAreaInsets.top + 88)
+            v.autoresizingMask = [.flexibleWidth, .flexibleBottomMargin]
+        } else {
+            v.frame = view.bounds
+            v.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        }
+    }
+
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        if callHostBannerOnly { layoutCallHost(bannerOnly: true) }
+    }
 
     private func cover(_ c: UIViewController) {
         addChild(c)
@@ -249,6 +271,13 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
            let l = OLCallLifecycle.parse(o["lifecycle"] as? [String: Any]) {
             let id = (o["callId"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? l.callId
             CallController.shared.observeLifecycle(callId: id, l, invitationId: OLBridgeMessage.invitationId(from: raw))
+        }
+        if message.frameInfo.isMainFrame, OLAppURL.isAppURL(u), let raw = body,
+           let o = CallPresence.object(fromJSON: raw), let t = o["type"] as? String, t == "call:ringOut" || t == "call:ended",
+           let id = o["callId"] as? String, OLBridgeMessage.isCallId(id) {
+            // Caller banner (R6-CALLERBANNER): the page's ring report / the banner call's end words. Display only.
+            if t == "call:ringOut", let st = o["state"] as? String { CallController.shared.onRingOut(callId: id, state: st) }
+            if t == "call:ended" { CallController.shared.onPageEnded(callId: id, reason: o["reason"] as? String) }
         }
         if message.frameInfo.isMainFrame, OLAppURL.isAppURL(u), let raw = body,
            let o = CallPresence.object(fromJSON: raw), o["type"] as? String == "call:peer",
