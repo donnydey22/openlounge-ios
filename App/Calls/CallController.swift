@@ -323,9 +323,11 @@ final class CallController: ObservableObject {
     }
 
 
-    /// End call: asks the server through the page, then waits for its terminal frame (the screen never ends itself).
+    /// End call (Donny t6349u): instant — this screen / mini window goes first (no end card, no wait for the server's
+    /// terminal frame), then the page's hang-up (leave), native media close and CallKit end.
     func end() {
         let id = callId
+        finish()
         host?.dispatchNativeCall(["type": "call:hangup", "callId": id])
         NativeMedia.shared.close()
         CallCenter.shared.endFromApp(id)
@@ -338,29 +340,16 @@ final class CallController: ObservableObject {
         host?.dispatchNativeCall(["type": "call:retry", "callId": id])
     }
 
-    /// Terminal (not failed): the end card (avatar, name, reason text, or "Call ended · m:ss" after in_room), for
-    /// web engine.ts:93 ENDED_LINGER_MS (1.8 s); same as Android NativeCallScreen.showEndCard.
-    @Published private(set) var endedCard = false
-    private var endedWork: DispatchWorkItem?
-    private func showEndCard(_ reason: OLCallLifecycle.Reason?) {
-        guard visible, !failed else { finish(); return }
-        let text = OLCallFlow.endedText(reason)
-        timer?.invalidate()
-        timer = nil
-        engineEnded(callId: callId)
-        endedCard = true
-        phase = .ended
-        if let at = activeAt, reason == .completed || reason == .disconnected {
-            statusText = text + " · " + OLCallFlow.timer(Int(Date().timeIntervalSince(at)))
-        } else {
-            statusText = text
-        }
-        let w = DispatchWorkItem { [weak self] in if self?.endedCard == true { self?.finish() } }
-        endedWork = w
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.8, execute: w)
+    /// Donny t6349u: a minimized live room shows as the floating MiniCallWindow (media untouched; tap restores).
+    @Published private(set) var minimized = false
+    func minimize(_ on: Bool) {
+        if on && !(visible && inRoomUI && !failed) { return }
+        minimized = on
     }
-
-    func dismissEndCard() { finish() }
+    /// Donny t6349u: a normal end leaves no call UI behind (the "Call ended · m:ss" end card was deleted).
+    private func showEndCard(_ reason: OLCallLifecycle.Reason?) {
+        finish()
+    }
 
     private(set) var incomingCallId = ""
 
@@ -422,8 +411,7 @@ final class CallController: ObservableObject {
             facingFront = true
             failed = false
             failedText = ""
-            endedCard = false
-            endedWork?.cancel()
+            minimized = false
             phase = .calling
         }
         if callId != id || !visible {
@@ -460,7 +448,7 @@ final class CallController: ObservableObject {
 
     private func tick() {
         let secs = activeAt.map { Int(Date().timeIntervalSince($0)) } ?? 0
-        if failed || endedCard { return }
+        if failed { return }
         if reconnecting && live { statusText = "Reconnecting…"; return }
         let presenceText = OLCallFlow.statusText(screen, reason: nil, waitingLink: link && engineUp, peer: peerName,
                                                 peerPresent: peerPresent, peerLeft: peerLeft, remoteFrame: remoteFrame)
@@ -478,9 +466,7 @@ final class CallController: ObservableObject {
         ringOutHold?.cancel(); ringOutHold = nil
         ringOutIds.remove(callId)
         ringOut = nil; ringOutEnd = nil; ringOutEnded = false
-        endedWork?.cancel()
-        endedWork = nil
-        endedCard = false
+        minimized = false
         timer?.invalidate()
         timer = nil
         presenceTimer?.invalidate()

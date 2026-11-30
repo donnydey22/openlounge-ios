@@ -86,7 +86,11 @@ struct CallLayer: View {
                 // DM header video caller: the FaceTime-style drop-down over the chat until in_room (no call screen)
                 OutgoingCallBanner(call: call).transition(.move(edge: .top).combined(with: .opacity))
             } else if call.visible {
-                CallScreen(call: call).transition(.opacity)
+                if call.minimized {
+                    MiniCallWindow(call: call).transition(.opacity)
+                } else {
+                    CallScreen(call: call).transition(.opacity)
+                }
             }
             if call.incomingVisible { IncomingCallScreen(call: call).transition(.move(edge: .top).combined(with: .opacity)) }
         }

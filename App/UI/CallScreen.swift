@@ -20,7 +20,7 @@ struct CallScreen: View {
     /// Round 6 C: the first-frame rule lives only in OLStageLayout.screen (the inline 6df11d9 gate was deleted).
     var screen: OLStageScreen {
         // Meet-style (Donny 12:54 MST Nov 29): the room layout (self-view PiP) from the first moment, not only once live.
-        OLStageLayout.screen(live: call.inRoomUI, card: call.failed || call.endedCard,
+        OLStageLayout.screen(live: call.inRoomUI, card: call.failed,
                              remoteVideoOn: call.remoteVideoOn, link: call.link, remoteFrame: call.remoteFrame,
                              cameraOn: call.cameraOn, remoteMuted: call.remoteMuted,
                              hasRemoteView: call.remoteVideoView != nil)
@@ -30,9 +30,9 @@ struct CallScreen: View {
     var selfPip: Bool { stage.pip != .none }
     /// Calling / Ringing / Connecting: avatar, name, status and the in-call row (Speaker / Mute / End call).
     /// No live surface yet (no server state): the reduced row. Every live call state uses the in-room UI (inRoomUI).
-    var preAnswer: Bool { !call.failed && !call.endedCard && !call.inRoomUI }
+    var preAnswer: Bool { !call.failed && !call.inRoomUI }
     /// Failure or end card: no bottom row (its space stays reserved), Close top-right.
-    var cardOnly: Bool { call.failed || call.endedCard }
+    var cardOnly: Bool { call.failed }
 
     var body: some View {
         GeometryReader { geo in
@@ -126,7 +126,7 @@ struct CallScreen: View {
             if cardOnly {
                 Spacer().frame(width: 40, height: 40)
                 Spacer()
-                Button(action: { if call.failed { call.dismissFailed() } else { call.dismissEndCard() } }) {
+                Button(action: { call.dismissFailed() }) {
                     CallGlyph(name: "ol_call_close", size: 20)
                         .foregroundColor(.white)
                         .frame(width: 40, height: 40)
@@ -135,9 +135,21 @@ struct CallScreen: View {
                 }
                 .accessibilityLabel("Close")
             } else {
-                // Donny t6333u: no minimize chevron and no green in-call bar. The room
-                // screen stays up until End call (Meet/Daily style).
-                Spacer().frame(width: 40, height: 40)
+                // Donny t6349u: minimize into the floating mini window (MiniCallWindow), never the deleted
+                // t6333u green in-call bar.
+                if call.inRoomUI {
+                    Button(action: { call.minimize(true) }) {
+                        Image(systemName: "chevron.down")
+                            .font(.system(size: 18, weight: .semibold))
+                            .foregroundColor(.white)
+                            .frame(width: 40, height: 40)
+                            .background(Color.white.opacity(0.10))
+                            .clipShape(Circle())
+                    }
+                    .accessibilityLabel("Minimize call")
+                } else {
+                    Spacer().frame(width: 40, height: 40)
+                }
                 Spacer()
             }
         }
@@ -149,7 +161,7 @@ struct CallScreen: View {
         VStack(spacing: 12) {
             if !videoStage {
                 ZStack {
-                    if !call.failed && !call.endedCard && OLCallFlow.pulseMs(call.screen) > 0 {
+                    if !call.failed && OLCallFlow.pulseMs(call.screen) > 0 {
                         RingPulse()
                     }
                     Avatar(name: call.peerName, photoURL: call.peerPhoto, presence: call.peerPresence)
