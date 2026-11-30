@@ -10,6 +10,8 @@ protocol ShellHost: AnyObject {
     func dispatchNativeCall(_ detail: [String: Any])
     /// window.dispatchEvent(new CustomEvent("openlounge:native-media", {detail})), call media state.
     func emitNativeMedia(_ detail: [String: Any])
+    /// window.dispatchEvent(new CustomEvent(name, {detail})) (round 6: 'openlounge:native-ringback').
+    func dispatchEvent(_ name: String, _ detail: [String: Any])
     /// Answer a ringing call in the page (in place, or by opening /call/<id>?accept=1).
     func answerInPage(callId: String)
     /// A call needs the app in front of App Lock.
@@ -25,6 +27,7 @@ protocol ShellHost: AnyObject {
 }
 
 extension ShellHost {
+    func dispatchEvent(_ name: String, _ detail: [String: Any]) {}
     func callEntryOnline() -> Bool { true }
     func peekCallPresence(_ done: @escaping (String?) -> Void) { done(nil) }
     func peekCallPhoto(_ done: @escaping (String?) -> Void) { done(nil) }

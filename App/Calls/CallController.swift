@@ -117,7 +117,9 @@ final class CallController: ObservableObject {
             muted = m
         case let .audioRoute(speaker):
             speakerOn = speaker
-        case .ringbackStop, .ringtonePrepare:
+        case .ringbackStop:
+            CallTones.shared.stopRingback(report: false) // the page took the ringback over (its watchdog)
+        case .ringtonePrepare:
             break // tone cues for the page's own ringer; the call screen has no state for them
         }
     }
@@ -216,6 +218,8 @@ final class CallController: ObservableObject {
         guard visible, id == callId, ringOut != nil else { return }
         if let words = OLCallFlow.ringOutEndText(state, peer: peerName) { ringOutEnd = words }
         else { ringOut = OLCallFlow.ringOutPhase(state, current: ringOut) }
+        // Round 6 B: the caller hears the marimba while it rings; every other state stops it.
+        if state == "ringing" { CallTones.shared.startRingback(callId: id) } else { CallTones.shared.stopRingback() }
         if ringOut == nil { ringOutIds.remove(id) }
         refreshBanner()
     }
@@ -275,6 +279,8 @@ final class CallController: ObservableObject {
     func setPeer(callId id: String, present: Bool, left: Bool = false) {
         guard id == callId else { return }
         let returned = present && !peerPresent
+        // Round 6 A: a posted unique link room chimes when the other person joins (not the marimba / message sounds).
+        if returned, visible, CallTones.isPostRoom(id) { CallTones.shared.playJoinChime() }
         peerPresent = present
         peerLeft = present ? false : left
         if !present || returned { remoteFrame = false }
@@ -466,6 +472,7 @@ final class CallController: ObservableObject {
     }
 
     private func finish() {
+        CallTones.shared.stopRingback()
         reconnecting = false
         ringOutLinger?.cancel(); ringOutLinger = nil
         ringOutHold?.cancel(); ringOutHold = nil

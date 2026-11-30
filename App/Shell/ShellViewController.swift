@@ -179,6 +179,7 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
         NativeMedia.shared.host = self
         CallCenter.shared.host = self
         CallController.shared.host = self
+        CallTones.shared.host = self
         CallCenter.shared.onVoipToken = { [weak self] _ in self?.syncVoip() }
         let push = Push.shared
         push.onToken = { [weak self] t in self?.js(OLBridgeScript.pushToken(t)) }
@@ -219,6 +220,7 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
 
     func dispatchNativeCall(_ detail: [String: Any]) { js(OLBridgeScript.event("openlounge:native-call", detail)) }
     func emitNativeMedia(_ detail: [String: Any]) { js(OLBridgeScript.event("openlounge:native-media", detail)) }
+    func dispatchEvent(_ name: String, _ detail: [String: Any]) { js(OLBridgeScript.event(name, detail)) }
 
     func answerInPage(callId: String) {
         let url = OLAppURL.callAcceptURL(origin: origin, callId: callId)

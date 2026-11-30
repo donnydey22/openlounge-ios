@@ -39,6 +39,12 @@ struct CallScreen: View {
                 if videoStage {
                     videoLayer
                 } else {
+                    // Round 6 C: their camera is on but no frame drawn yet -> their surface renders under the opaque
+                    // backdrop (it must be in a window to draw / count the first frame; see OLStageLayout).
+                    if OLStageLayout.mountRemoteUnderAvatar(stage: stage, remoteVideoOn: call.remoteVideoOn, hasRemoteView: call.remoteVideoView != nil),
+                       !(swap && selfPip), let remote = call.remoteVideoView {
+                        VideoSurface(view: remote).ignoresSafeArea().allowsHitTesting(false)
+                    }
                     CallBackdrop(name: call.peerName, photoURL: call.peerPhoto)
                 }
                 if videoStage && showCtl {

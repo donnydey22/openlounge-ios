@@ -141,7 +141,7 @@ public enum OLBridgeScript {
               phoneAuthConfirm: function (id, code) { post({ __ol: 1, method: 'phoneAuthConfirm', value: { id: String(id), code: String(code) } }); },
               postMessage: function (s) { try { H.postMessage(String(s)); return true; } catch (e) { return false; } }
             };
-            try { window.__olNativeCalls = 1; } catch (e) {}
+            try { window.__olNativeCalls = 1; window.__olNativeRingback = 2; window.__olNativeJoinChime = 1; } catch (e) {}
             Object.defineProperty(window, 'OpenLoungeNative', { configurable: false, enumerable: true, writable: false, value: Object.freeze(api) });
 
             var CSS = 'html{touch-action:manipulation;-webkit-tap-highlight-color:transparent;overscroll-behavior:none}'
