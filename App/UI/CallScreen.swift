@@ -2,7 +2,7 @@
 // stage, drifting blobs + blurred photo, pulsing rings while calling, 56pt RoundBtn with
 // a 12pt label (Speaker, Flip when the camera is on, Video, Mute, End call), draggable
 // 100×150 PiP with 18pt corners (dragged, snapped to a corner by Telegram's rule, CallPip), controls over the
-// video on Telegram's top/bottom shadows, 4s control autohide on video, green minimize bar, end card.
+// video on Telegram's top/bottom shadows, 4s control autohide on video, end card (no minimize bar: Donny t6333u).
 // Wired only to the existing Pion-engine CallController
 import SwiftUI
 import OLCallCore
@@ -127,18 +127,9 @@ struct CallScreen: View {
                         .clipShape(Circle())
                 }
                 .accessibilityLabel("Close")
-            } else if call.phase != .ended && !preAnswer {
-                Button(action: { call.setMinimized(true) }) {
-                    CallGlyph(name: "ol_call_chevron_down", size: 24)
-                        .foregroundColor(.white)
-                        .frame(width: 40, height: 40)
-                        .background(Color.white.opacity(0.10))
-                        .clipShape(Circle())
-                }
-                .accessibilityLabel("Minimize call")
-                .opacity(showCtl || !videoStage ? 1 : 0)
-                Spacer()
             } else {
+                // Donny t6333u: no minimize chevron and no green in-call bar. The room
+                // screen stays up until End call (Meet/Daily style).
                 Spacer().frame(width: 40, height: 40)
                 Spacer()
             }
@@ -261,42 +252,6 @@ struct CallScreen: View {
     }
 }
 
-struct MiniBar: View {
-    @ObservedObject var call: CallController
-    var body: some View {
-        VStack(spacing: 0) {
-            Button(action: { call.setMinimized(false) }) {
-                HStack(spacing: 8) {
-                    Circle().fill(Color.white).frame(width: 8, height: 8)
-                        .opacity(0.35)
-                        .modifier(Blink())
-                    Text(call.peerName).lineLimit(1)
-                    Text(call.statusText).monospacedDigit()
-                    Text("· Tap to return")
-                }
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundColor(.white)
-                .frame(maxWidth: .infinity)
-                .frame(height: OLMetric.barHeight)
-                .padding(.top, 0)
-                .background(OLColor.bar)
-            }
-            .accessibilityIdentifier("call-bar")
-            Spacer()
-        }
-        .ignoresSafeArea(edges: .top)
-    }
-}
-
-private struct Blink: ViewModifier {
-    @State private var dim = false
-    func body(content: Content) -> some View {
-        content.opacity(dim ? 0.35 : 1)
-            .onAppear {
-                withAnimation(.easeInOut(duration: 0.6).repeatForever(autoreverses: true)) { dim = true }
-            }
-    }
-}
 
 struct CallBackdrop: View {
     let name: String

@@ -34,7 +34,6 @@ final class CallController: ObservableObject {
     @Published var remoteVideoView: UIView?
     @Published var localVideoView: UIView?
     @Published private(set) var facingFront = true
-    @Published private(set) var minimized = false
     /// First-design network-failure chrome (ended overlay + the connect-on-this-network copy). Stays until Close.
     @Published private(set) var failed = false
     @Published private(set) var failedText = ""
@@ -317,10 +316,6 @@ final class CallController: ObservableObject {
         NativeMedia.shared.handle(["op": .string("camera"), "on": .bool(true), "facing": .string(facingFront ? "user" : "environment")]) { _, _, _ in }
     }
 
-    func setMinimized(_ on: Bool) {
-        // UI-only: the engine, media and logging stay running.
-        minimized = on
-    }
 
     /// End call: asks the server through the page, then waits for its terminal frame (the screen never ends itself).
     func end() {
@@ -346,7 +341,6 @@ final class CallController: ObservableObject {
         let text = OLCallFlow.endedText(reason)
         timer?.invalidate()
         timer = nil
-        minimized = false
         engineEnded(callId: callId)
         endedCard = true
         phase = .ended
@@ -420,7 +414,6 @@ final class CallController: ObservableObject {
             remoteVideoView = nil
             localVideoView = nil
             facingFront = true
-            minimized = false
             failed = false
             failedText = ""
             endedCard = false
@@ -486,7 +479,6 @@ final class CallController: ObservableObject {
         presenceTimer?.invalidate()
         presenceTimer = nil
         visible = false
-        minimized = false
         failed = false
         failedText = ""
         activeAt = nil
@@ -506,7 +498,6 @@ final class CallController: ObservableObject {
         phase = .ended
         statusText = text
         visible = true
-        minimized = false
         remoteVideoOn = false
         timer?.invalidate()
         timer = nil
