@@ -50,7 +50,10 @@ final class OLCallFlowTests: XCTestCase {
     func testActiveLinkStatusFollowsPresenceAndFirstFrame() {
         XCTAssertEqual(OLCallFlow.statusText(.active, waitingLink: true, peer: "Sam D", peerPresent: false), "Waiting for Sam…")
         XCTAssertEqual(OLCallFlow.statusText(.active, waitingLink: true, peer: "Sam D", peerPresent: false, peerLeft: true), "Sam left")
-        XCTAssertEqual(OLCallFlow.statusText(.active, waitingLink: true, peer: "Sam D", peerPresent: true), "Connecting video…")
+        // t6318u: present before the first frame = their photo tile, no words (never "Connecting video…")
+        XCTAssertEqual(OLCallFlow.statusText(.active, waitingLink: true, peer: "Sam D", peerPresent: true), "")
+        XCTAssertTrue(OLCallFlow.awaitingFirstFrame(.active, waitingLink: true, peerPresent: true, remoteFrame: false))
+        XCTAssertFalse(OLCallFlow.awaitingFirstFrame(.active, waitingLink: true, peerPresent: true, remoteFrame: true))
         XCTAssertEqual(OLCallFlow.statusText(.active, waitingLink: true, peer: "Sam D", peerPresent: true, remoteFrame: true), "")
         XCTAssertEqual(OLCallFlow.statusText(.connecting, waitingLink: true, peer: "Sam D"), "Waiting for Sam…")
     }
@@ -85,6 +88,35 @@ final class OLCallFlowTests: XCTestCase {
             let t = OLCallFlow.statusText(s, waitingLink: true, peer: "Keiko 🦋", peerPresent: true)
             XCTAssertFalse(t.contains("Connecting"), "\(s): \(t)")
         }
+    }
+
+    /// Must-pass G13 (Donny t6318u "no more connecting video ever"): no status any state can produce contains "Connecting".
+    func testNoConnectingTextReachableInAnyState() {
+        let screens: [OLCallFlow.Screen?] = OLCallFlow.Screen.allCases.map { Optional($0) } + [nil]
+        let reasons: [OLCallLifecycle.Reason?] = OLCallLifecycle.Reason.allCases.map { Optional($0) } + [nil]
+        for s in screens {
+            for r in reasons {
+                XCTAssertFalse(OLCallFlow.statusText(s, reason: r).lowercased().contains("connecting"))
+                for link in [false, true] { for present in [false, true] { for left in [false, true] { for frame in [false, true] {
+                    let t = OLCallFlow.statusText(s, reason: r, waitingLink: link, peer: "Keiko Dey", peerPresent: present, peerLeft: left, remoteFrame: frame)
+                    XCTAssertFalse(t.lowercased().contains("connecting"), "\(String(describing: s)) \(String(describing: r)): \(t)")
+                } } } }
+            }
+            for ro: OLCallFlow.RingOut? in [nil, .pending, .ringing, .accepted] {
+                for end: String? in [nil, "No answer"] {
+                    XCTAssertFalse(OLCallFlow.ringOutStatus(ro, s, reason: nil, endText: end).lowercased().contains("connecting"))
+                }
+            }
+        }
+    }
+
+    /// t6319u: Accept opens the pre-seeded room on her live video — the banner holds through in_room until her first frame.
+    func testCallerBannerHoldsForFirstFrame() {
+        XCTAssertTrue(OLCallFlow.ringOutBanner(.accepted, .active, failed: false, frameReady: false))
+        XCTAssertFalse(OLCallFlow.ringOutBanner(.accepted, .active, failed: false, frameReady: true))
+        XCTAssertFalse(OLCallFlow.ringOutBanner(.accepted, .active, failed: true, frameReady: false))
+        XCTAssertEqual(OLCallFlow.ringOutStatus(.ringing, .active, reason: nil, endText: nil), "Joining…")
+        XCTAssertEqual(OLCallFlow.ringOutFrameHold, 2.5)
     }
 
     func testTonesAndPulses() {

@@ -50,9 +50,15 @@ public enum OLCallFlow {
     }
 
     /// The banner replaces the call screen until in_room. A failure still gets the full failure screen (Call again).
-    public static func ringOutBanner(_ r: RingOut?, _ s: Screen?, failed: Bool) -> Bool {
-        r != nil && !failed && s != .active
+    /// Donny t6318u/t6319u ("her video is the room pre-seeded link"): after in_room the banner stays until the callee's
+    /// first video frame (or `ringOutFrameHold`), so Accept opens the room on her live video with no placeholder or
+    /// connecting step in between. `frameReady` = that first frame (or the cap) arrived. Same as Android.
+    public static func ringOutBanner(_ r: RingOut?, _ s: Screen?, failed: Bool, frameReady: Bool = true) -> Bool {
+        r != nil && !failed && !(s == .active && frameReady)
     }
+
+    /// Longest the caller banner waits in in_room for the callee's first frame before opening the room anyway.
+    public static let ringOutFrameHold: TimeInterval = 2.5
 
     public static func ringOutEndText(_ wire: String, peer: String) -> String? {
         switch wire {
@@ -68,7 +74,7 @@ public enum OLCallFlow {
     public static func ringOutStatus(_ r: RingOut?, _ s: Screen?, reason: OLCallLifecycle.Reason?, endText: String?) -> String {
         if let endText { return endText }
         if s == .ended { return endedText(reason) }
-        return r == .accepted ? "Joining…" : "Ringing…"
+        return r == .accepted || s == .active ? "Joining…" : "Ringing…"
     }
 
     /// BaoTime tints, same values as web calls.module.css tint_* and Android NativeCallFlow.Tone (0xRRGGBB).
@@ -101,12 +107,16 @@ public enum OLCallFlow {
         if waitingLink && !peerPresent { return peerLeft ? "\(firstName(peer)) left" : waitingFor(peer) }
         // Only in the server's in_room (both legs up) is the other person really there before their first frame.
         // Pre-room this phone's own leg coming up is not the peer (IPA 149: "Connecting video…" while still ringing).
-        if waitingLink && !remoteFrame, s == .active {
-            return "Connecting video…"
-        }
+        // Donny t6318u "no more connecting video ever": present before their first frame = their photo tile, no words.
+        if awaitingFirstFrame(s, waitingLink: waitingLink, peerPresent: peerPresent, remoteFrame: remoteFrame) { return "" }
         // in-room waiting words for an accepted ring or a link door whose own leg is not up yet (never "Connecting…")
         if s == .answering || s == .joining || s == .connecting { return waitingFor(peer) }
         return statusText(s, reason: reason)
+    }
+
+    /// The other person is in the room but their first video frame has not been drawn: avatar tile, no status text.
+    public static func awaitingFirstFrame(_ s: Screen?, waitingLink: Bool, peerPresent: Bool, remoteFrame: Bool) -> Bool {
+        waitingLink && peerPresent && !remoteFrame && s == .active
     }
 
     private static func firstName(_ peer: String) -> String {

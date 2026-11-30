@@ -88,7 +88,7 @@ public enum OLCallPhase: Equatable {
     public func status(seconds: Int) -> String {
         switch self {
         case .calling: return "Calling…"
-        case .connecting: return "Connecting…"
+        case .connecting: return "" // t6318u: never a "Connecting…" line; the in-room UI carries the state
         case .active: return String(format: "%d:%02d", seconds / 60, seconds % 60)
         case .ended: return "Call ended"
         }

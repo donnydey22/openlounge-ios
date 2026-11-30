@@ -59,8 +59,16 @@ final class CallController: ObservableObject {
     private var ringOutIds: Set<String> = []
     private var ringOutLinger: DispatchWorkItem?
     private func refreshBanner() {
-        let b = visible && OLCallFlow.ringOutBanner(ringOut, screen, failed: failed)
+        // in_room holds the banner for her first frame (t6319u); releaseRingOut() ends the hold.
+        let b = visible && OLCallFlow.ringOutBanner(ringOut, screen, failed: failed, frameReady: false)
         if ringOutBanner != b { ringOutBanner = b }
+    }
+    private var ringOutHold: DispatchWorkItem?
+    /// Banner -> the Meet-style room: on the callee's first frame, or after OLCallFlow.ringOutFrameHold in in_room.
+    private func releaseRingOut() {
+        ringOutHold?.cancel(); ringOutHold = nil
+        ringOut = nil; ringOutEnd = nil; ringOutIds.remove(callId)
+        refreshBanner()
     }
     /// Latest frame per call, so a frame that lands before call:outgoing / answering is applied on begin.
     private var latest: [String: OLCallLifecycle] = [:]
@@ -182,7 +190,22 @@ final class CallController: ObservableObject {
         case .none: break
         case .ringing: setPhase(.calling)
         case .answering, .joining, .connecting: setPhase(.connecting)
-        case .active: ringOut = nil; ringOutEnd = nil; ringOutIds.remove(callId); setPhase(.active)
+        case .active:
+            // Caller banner: Accept opens the pre-seeded room on her live video (t6319u): hold the banner for the first
+            // remote frame (bounded), then straight into the room. No banner -> unchanged.
+            if ringOut != nil {
+                ringOutEnd = nil
+                if remoteFrame { releaseRingOut() } else if ringOutHold == nil {
+                    let id = callId
+                    let w = DispatchWorkItem { [weak self] in
+                        guard let self, self.callId == id, self.screen == .active, self.ringOut != nil else { return }
+                        self.releaseRingOut()
+                    }
+                    ringOutHold = w
+                    DispatchQueue.main.asyncAfter(deadline: .now() + OLCallFlow.ringOutFrameHold, execute: w)
+                }
+            }
+            setPhase(.active)
         case .failed: showNetworkFailure(CallPresence.failMsg)
         case .ended: showEndCard(l.reason)
         }
@@ -265,6 +288,7 @@ final class CallController: ObservableObject {
         peerPresent = true
         peerLeft = false
         remoteFrame = true
+        if ringOut != nil, screen == .active { releaseRingOut() }
         tick()
     }
 
@@ -408,6 +432,7 @@ final class CallController: ObservableObject {
             ringOutEnd = nil
             ringOutEnded = false
             ringOutLinger?.cancel(); ringOutLinger = nil
+            ringOutHold?.cancel(); ringOutHold = nil
         }
         callId = id
         link = linkIds.contains(id)
@@ -440,12 +465,17 @@ final class CallController: ObservableObject {
         if reconnecting && live { statusText = "Reconnecting…"; return }
         let presenceText = OLCallFlow.statusText(screen, reason: nil, waitingLink: link && engineUp, peer: peerName,
                                                 peerPresent: peerPresent, peerLeft: peerLeft, remoteFrame: remoteFrame)
+        // t6318u: their photo tile with no words until their first frame (never "Connecting video…"), then video + timer
+        if remoteVideoOn, OLCallFlow.awaitingFirstFrame(screen, waitingLink: link && engineUp, peerPresent: peerPresent, remoteFrame: remoteFrame) {
+            statusText = ""; return
+        }
         statusText = live && presenceText.isEmpty ? OLCallFlow.timer(secs) : presenceText
     }
 
     private func finish() {
         reconnecting = false
         ringOutLinger?.cancel(); ringOutLinger = nil
+        ringOutHold?.cancel(); ringOutHold = nil
         ringOutIds.remove(callId)
         ringOut = nil; ringOutEnd = nil; ringOutEnded = false
         endedWork?.cancel()
