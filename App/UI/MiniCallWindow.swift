@@ -1,7 +1,7 @@
 // Donny t6349u (Nov 30 2026): a minimized Open Lounge room is a small floating, draggable window over the app — their
 // video (or their avatar while their camera is off / before the first frame). Tapping it restores the full room.
 // Display only: the room's media keeps flowing (the engine and its views are untouched; this tile just hosts the same
-// remote video view). Never the deleted t6333u green "Waiting for… / Tap to return" bar.
+// remote video view). Never the deleted t6333u green in-call bar (see the G23 gate for its banned text).
 import SwiftUI
 import OLCallCore
 
