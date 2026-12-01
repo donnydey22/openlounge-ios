@@ -33,6 +33,8 @@ final class CallCenter: NSObject, CXProviderDelegate, PKPushRegistryDelegate {
         var expiresAtMs: Double
         var name: String
         var video: Bool
+        /// Round 7: an in-app call link join registered with CallKit (startLink).
+        var link = false
     }
 
     private static let acceptTimeout: TimeInterval = 20
@@ -283,6 +285,34 @@ final class CallCenter: NSObject, CXProviderDelegate, PKPushRegistryDelegate {
             return
         }
         controller.request(CXTransaction(action: CXEndCallAction(call: e.uuid))) { _ in }
+    }
+
+    /// Round 7 item 4 (Donny t6357u): an in-app call link join (the middle ➕ link, a /r/<slug> door) is a CallKit call
+    /// too — outgoing and already answered — so iOS keeps the app's audio and network alive when it leaves the
+    /// foreground (153 joined these with callkit=false and was suspended mid-call: NET-INT) and the system gives the
+    /// audio session back after an interruption (didActivate) instead of leaving the call silent.
+    func startLink(callId id: String, name: String) {
+        guard calls[id] == nil, !id.isEmpty else { return }
+        let uuid = OLCallIdentity.uuid(for: id)
+        calls[id] = Entry(uuid: uuid, incoming: false, invitationId: nil, answered: true, expiresAtMs: 0, name: name, video: true, link: true)
+        let a = CXStartCallAction(call: uuid, handle: CXHandle(type: .generic, value: name.isEmpty ? "Open Lounge" : name))
+        a.isVideo = true
+        a.contactIdentifier = name
+        controller.request(CXTransaction(action: a)) { [weak self] err in
+            if let err {
+                self?.calls[id] = nil
+                CallEvents.log("callkit_link_start_failed", ["callId": id], reason: "\((err as NSError).code)")
+            } else {
+                CallEvents.log("callkit_link_started", ["callId": id])
+            }
+        }
+    }
+
+    /// The app closed a call link room's UI without the server's terminal frame (End, Call again, give-up): drop its
+    /// CallKit call (no CXEndCallAction, so no second page hang-up).
+    func endLink(_ callId: String) {
+        guard calls[callId]?.link == true else { return }
+        end(callId, reason: .remoteEnded)
     }
 
     /// The app's call screen ended the call.

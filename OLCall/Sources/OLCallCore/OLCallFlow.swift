@@ -104,7 +104,10 @@ public enum OLCallFlow {
     /// "Waiting for <first name>…", the same words as the web page and Android (t6093u).
     public static func statusText(_ s: Screen?, reason: OLCallLifecycle.Reason? = nil, waitingLink: Bool, peer: String,
                                   peerPresent: Bool = false, peerLeft: Bool = false, remoteFrame: Bool = false,
-                                  peerDropped: Bool = false) -> String {
+                                  peerDropped: Bool = false, selfRejoining: Bool = false, secs: Int = 0) -> String {
+        // Round 7 (t6357u, Daily style): THIS phone's own leg is rejoining a room it was already in. Never the
+        // first-join "Waiting for <name>…" (the 153 screenshot B) and never a blank: "Reconnecting…" with the running timer.
+        if selfRejoining { return reconnectingText(secs) }
         // Donny t6350u: they ended (left) or their app / network went away (server offline notice, dropped): a clear
         // waiting state, the timer stops, the room stays live so they can rejoin (their return flips back).
         if waitingLink && !peerPresent {
@@ -177,6 +180,18 @@ public enum OLCallFlow {
     }
 
     public static func timer(_ sec: Int) -> String { String(format: "%d:%02d", sec / 60, sec % 60) }
+
+    /// Own-leg rejoin status (round 7): the timer keeps running under the words so the call never looks restarted.
+    public static func reconnectingText(_ secs: Int) -> String { secs > 0 ? "Reconnecting… · \(timer(secs))" : "Reconnecting…" }
+
+    /// Round 7: how long this phone holds "Reconnecting…" for its own leg before the failure screen (Call again).
+    /// Matches the web CALL_RECONNECT_GRACE_MS (45 s), which is also the server's reconnect grace.
+    public static let selfRejoinHold: TimeInterval = 45
+
+    /// Own leg rejoining = a call link room whose media this phone already had, now without its media leg.
+    public static func selfRejoining(link: Bool, hadMedia: Bool, engineUp: Bool, failed: Bool, visible: Bool) -> Bool {
+        link && hadMedia && !engineUp && !failed && visible
+    }
 
     /// CallKit (the system banner outside the app), from the same frames.
     public enum CallKitAction: Equatable {

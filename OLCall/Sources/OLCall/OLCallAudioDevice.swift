@@ -33,6 +33,10 @@ public final class OLCallAudioDevice {
     public let shared: SharedCallAudioDevice
     /// Main queue: audio usable (true) / suspended (false), e.g. interruption.
     public var onActiveChanged: ((Bool) -> Void)?
+    /// Main queue, round 7 (t6357u): the audio session could not come back MID-CALL (interruption never ended, CallKit
+    /// never re-activated, setActive kept failing) — the cause string. 153 left the call silent here; the app now
+    /// rebuilds the leg (rejoin) instead of ending or staying mute.
+    public var onLost: ((String) -> Void)?
     /// Main queue: route changed (new output port type, e.g. "Speaker", "Receiver", "BluetoothHFP").
     public var onRouteChanged: ((String) -> Void)?
     /// Structured audio-session trail for the call log (logging only; t5614u target 1). Called on `queue`.
@@ -295,6 +299,12 @@ public final class OLCallAudioDevice {
             if let f = OLAudioStatus.fourCC(Int(policy.last_status)) { x["osstatus"] = f }
             if let e = lastSetActiveError { x["lastNSError"] = e }
             log("audio_session_failed", x)
+            if onOutcome == nil {
+                // already active once: this is a mid-call loss, not a start failure
+                let cause = (x["cause"] as? String) ?? "setActive-error"
+                log("audio_session_lost", ["cause": cause, "code": Int(policy.last_status)])
+                DispatchQueue.main.async { self.onLost?(cause) }
+            }
             finish(.failed(domain: "avaudiosession", code: policy.last_status, first: policy.first_status))
         default:
             break // OL_ACT_NONE / OL_ACT_SCHEDULE_RETRY: nothing to do here (retries are scheduled by callSetActive)

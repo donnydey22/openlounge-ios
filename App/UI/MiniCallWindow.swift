@@ -1,42 +1,75 @@
-// Donny t6349u (Nov 30 2026): a minimized Open Lounge room is a small floating, draggable window over the app — their
-// video (or their avatar while their camera is off / before the first frame). Tapping it restores the full room.
+// Donny t6349u / t6357u (round 7): a minimized Open Lounge room is a small floating window over the real app (Google
+// Meet / Daily SDK minimized-tile style): their live video, or their avatar with their name and the running timer
+// ("Reconnecting…" while this phone's own connection rejoins). Draggable (the shell moves this window's host view and
+// snaps it to the nearer side), a tap anywhere on it brings the full room back, and the red button ends the call.
 // Display only: the room's media keeps flowing (the engine and its views are untouched; this tile just hosts the same
-// remote video view). Never the deleted t6333u green in-call bar (see the G23 gate for its banned text).
+// remote video view). The window is sized by its host (ShellViewController), so the app around it stays touchable.
+// Never the deleted t6333u green in-call bar (see the G23 gate for its banned text).
 import SwiftUI
 import OLCallCore
 
 struct MiniCallWindow: View {
     @ObservedObject var call: CallController
-    @State private var offset: CGSize = .zero
-    @State private var drag: CGSize = .zero
-    private let size = CGSize(width: 112, height: 160)
+    static let size = CGSize(width: 120, height: 176)
 
     var body: some View {
-        GeometryReader { geo in
-            tile
-                .frame(width: size.width, height: size.height)
-                .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.15), lineWidth: 1))
-                .shadow(color: .black.opacity(0.4), radius: 12, y: 4)
-                .offset(x: clampX(offset.width + drag.width, geo), y: clampY(offset.height + drag.height, geo))
-                .gesture(
-                    DragGesture(minimumDistance: 6)
-                        .onChanged { drag = $0.translation }
-                        .onEnded { v in
-                            offset = CGSize(width: clampX(offset.width + v.translation.width, geo), height: clampY(offset.height + v.translation.height, geo))
-                            drag = .zero
+        ZStack(alignment: .topTrailing) {
+            Button(action: { call.minimize(false) }) {
+                ZStack(alignment: .bottom) {
+                    tile
+                    LinearGradient(colors: [.clear, .black.opacity(0.7)], startPoint: .center, endPoint: .bottom)
+                    VStack(spacing: 1) {
+                        Text(firstName)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundColor(.white)
+                            .lineLimit(1)
+                        if !status.isEmpty {
+                            Text(status)
+                                .font(.system(size: 11).monospacedDigit())
+                                .foregroundColor(.white.opacity(0.85))
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.8)
+                                .accessibilityIdentifier("call-mini-status")
                         }
-                )
-                .onTapGesture { call.minimize(false) }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Return to the call with \(call.peerName)")
-                .accessibilityAddTraits(.isButton)
-                .accessibilityIdentifier("call-mini-window")
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
-                .padding(.trailing, 12)
-                .padding(.bottom, 96)
+                    }
+                    .padding(.horizontal, 6)
+                    .padding(.bottom, 8)
+                }
+                .frame(width: Self.size.width, height: Self.size.height)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Return to the call with \(call.peerName)")
+            .accessibilityValue(status)
+            .accessibilityIdentifier("call-mini-window")
+
+            Button(action: { call.end() }) {
+                CallGlyph(name: "ol_call_end", size: 14)
+                    .foregroundColor(.white)
+                    .frame(width: 30, height: 30)
+                    .background(OLColor.end)
+                    .clipShape(Circle())
+                    .frame(width: 44, height: 44) // 44 pt touch target
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("End call")
+            .accessibilityIdentifier("call-mini-end")
         }
+        .frame(width: Self.size.width, height: Self.size.height)
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(Color.white.opacity(0.15), lineWidth: 1))
+        .shadow(color: .black.opacity(0.4), radius: 12, y: 4)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .ignoresSafeArea()
     }
+
+    private var firstName: String {
+        call.peerName.trimmingCharacters(in: .whitespaces).split(separator: " ").first.map(String.init) ?? call.peerName
+    }
+
+    /// Timer / "Reconnecting… · m:ss" / "<name> left · waiting" — the same words as the full call screen.
+    private var status: String { call.statusText }
 
     /// The same first-frame rule as the full call screen (OLStageLayout.screen), never an inline copy of it.
     private var screen: OLStageScreen {
@@ -55,11 +88,13 @@ struct MiniCallWindow: View {
                     VideoSurface(view: remote).allowsHitTesting(false)
                 }
                 CallBackdrop(name: call.peerName, photoURL: call.peerPhoto)
+                // never an empty box (153 screenshots A/C): their photo or initials, dimmed while they are away
+                Avatar(name: call.peerName, photoURL: call.peerPhoto, size: 56)
+                    .opacity(call.peerGone || call.selfRejoining ? 0.55 : 1)
+                    .saturation(call.peerGone ? 0 : 1)
+                    .padding(.bottom, 28)
+                    .allowsHitTesting(false)
             }
         }
     }
-
-    // keep the window on screen (offset is measured from its bottom-trailing home position)
-    private func clampX(_ x: CGFloat, _ geo: GeometryProxy) -> CGFloat { min(0, max(-(geo.size.width - size.width - 24), x)) }
-    private func clampY(_ y: CGFloat, _ geo: GeometryProxy) -> CGFloat { min(0, max(-(geo.size.height - size.height - 120), y)) }
 }

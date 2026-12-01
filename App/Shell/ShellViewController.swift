@@ -110,8 +110,12 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
         call.$visible.combineLatest(call.$incomingVisible).receive(on: RunLoop.main)
             .sink { [weak self] v, i in self?.callHost.view.isHidden = !(v || i); self?.raiseCovers() }.store(in: &bag)
         // Caller banner (R6-CALLERBANNER): only the pill's strip is covered, so the chat under it stays touchable.
-        call.$ringOutBanner.combineLatest(call.$incomingVisible).receive(on: RunLoop.main)
-            .sink { [weak self] b, i in self?.layoutCallHost(bannerOnly: b && !i) }.store(in: &bag)
+        // Round 7 (t6357u): a minimized room covers only its floating window, so the real app around it is live.
+        call.$ringOutBanner.combineLatest(call.$incomingVisible, call.$minimized, call.$visible).receive(on: RunLoop.main)
+            .sink { [weak self] b, i, m, v in
+                self?.layoutCallHost(i ? .full : b ? .banner : (m && v) ? .mini : .full)
+            }.store(in: &bag)
+        callHost.view.addGestureRecognizer(miniPan)
 
         showLaunch()
         wireServices()
@@ -125,15 +129,21 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
 
     override var preferredStatusBarStyle: UIStatusBarStyle { light ? .darkContent : .lightContent }
 
-    private var callHostBannerOnly = false
-    private func layoutCallHost(bannerOnly: Bool) {
-        callHostBannerOnly = bannerOnly
+    private enum CallHostMode { case full, banner, mini }
+    private var callHostMode = CallHostMode.full
+    private func layoutCallHost(_ mode: CallHostMode) {
+        callHostMode = mode
+        miniPan.isEnabled = mode == .mini
         guard let v = callHost?.view else { return }
-        if bannerOnly {
+        switch mode {
+        case .banner:
             // safe-area top + 8 pt + 72 pt pill (12 + 48 + 12) + 8 pt
             v.frame = CGRect(x: 0, y: 0, width: view.bounds.width, height: view.safeAreaInsets.top + 88)
             v.autoresizingMask = [.flexibleWidth, .flexibleBottomMargin]
-        } else {
+        case .mini:
+            v.autoresizingMask = []
+            v.frame = miniFrame()
+        case .full:
             v.frame = view.bounds
             v.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         }
@@ -141,7 +151,56 @@ final class ShellViewController: UIViewController, WKNavigationDelegate, WKUIDel
 
     override func viewSafeAreaInsetsDidChange() {
         super.viewSafeAreaInsetsDidChange()
-        if callHostBannerOnly { layoutCallHost(bannerOnly: true) }
+        if callHostMode != .full { layoutCallHost(callHostMode) }
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        // rotation / split view: keep the floating window on screen
+        if callHostMode == .mini, let v = callHost?.view, !miniDragging { v.frame = clampMini(v.frame) }
+    }
+
+    // MARK: floating call window (round 7)
+
+    /// Center of the floating window chosen by the last drag; nil = home (bottom trailing, above the tab bar).
+    private var miniCenter: CGPoint?
+    private var miniDragging = false
+    private lazy var miniPan: UIPanGestureRecognizer = {
+        let g = UIPanGestureRecognizer(target: self, action: #selector(dragMini(_:)))
+        g.isEnabled = false
+        return g
+    }()
+
+    private func miniFrame() -> CGRect {
+        let s = MiniCallWindow.size, b = view.bounds, ins = view.safeAreaInsets
+        let c = miniCenter ?? CGPoint(x: b.width - ins.right - 12 - s.width / 2, y: b.height - ins.bottom - 96 - s.height / 2)
+        return clampMini(CGRect(x: c.x - s.width / 2, y: c.y - s.height / 2, width: s.width, height: s.height))
+    }
+
+    private func clampMini(_ r: CGRect) -> CGRect {
+        let a = view.bounds.inset(by: view.safeAreaInsets).insetBy(dx: 8, dy: 8)
+        var r = r
+        r.origin.x = min(max(r.minX, a.minX), max(a.minX, a.maxX - r.width))
+        r.origin.y = min(max(r.minY, a.minY), max(a.minY, a.maxY - r.height))
+        return r
+    }
+
+    @objc private func dragMini(_ g: UIPanGestureRecognizer) {
+        guard callHostMode == .mini, let v = callHost?.view else { return }
+        let t = g.translation(in: view)
+        g.setTranslation(.zero, in: view)
+        v.center = CGPoint(x: v.center.x + t.x, y: v.center.y + t.y)
+        miniDragging = g.state == .began || g.state == .changed
+        guard g.state == .ended || g.state == .cancelled || g.state == .failed else { return }
+        // snap to the nearer side (FaceTime / Google Meet), staying inside the safe area
+        let b = view.bounds, ins = view.safeAreaInsets, w = v.bounds.width
+        var f = v.frame
+        f.origin.x = v.center.x < b.midX ? ins.left + 12 : b.width - ins.right - 12 - w
+        f = clampMini(f)
+        miniCenter = CGPoint(x: f.midX, y: f.midY)
+        UIView.animate(withDuration: 0.25, delay: 0, usingSpringWithDamping: 0.85, initialSpringVelocity: 0, options: [.allowUserInteraction]) {
+            v.frame = f
+        }
     }
 
     private func cover(_ c: UIViewController) {

@@ -88,6 +88,7 @@ final class NativeMedia {
                 guard let media = OLCallMedia.parse(raw.foundation) else {
                     self.failConnect(id: id, attempt: attempt, reason: "unsupported-media", emit: false); return
                 }
+                CallEvents.remember(callId: id, token: media.token, video: wantVideo)
                 let usesCallKit = CallCenter.shared.hasCall(id)
                 let e: OLTgcallsEngine
                 do { e = try OLTgcallsEngine(media: media, video: wantVideo, usesCallKit: usesCallKit) } catch {
@@ -133,7 +134,11 @@ final class NativeMedia {
         guard generation == attempt, callId == id else { return }
         connectWatchdog?.cancel(); connectWatchdog = nil
         completePending(false, nil, reason)
-        if emit {
+        if emit && reason == "network:olcall:connect-timeout" && CallController.shared.holdsRejoin(callId: id) {
+            // Round 7: a rejoin attempt that timed out is retried by the page (bounded); "Reconnecting…" stays up
+            // until OLCallFlow.selfRejoinHold, then the failure screen.
+            CallEvents.log("call_rejoin_attempt_timeout", ["callId": id], reason: reason)
+        } else if emit {
             host?.emitNativeMedia(["state": "failed", "callId": id, "reason": reason])
             CallController.shared.showNetworkFailure(reason == "network:olcall:connect-timeout"
                 ? "Could not connect on this network. Try again." : "Call audio could not start. Try again.")
@@ -208,7 +213,14 @@ final class NativeMedia {
             completePending(false, nil, reasonText)
             if !normal && !recovering {
                 host?.emitNativeMedia(["state": "failed", "callId": id, "reason": reasonText])
-                CallController.shared.showNetworkFailure("The media connection ended. Try again.")
+                // Round 7 (t6357u): a call link room this phone was in rejoins ("Reconnecting…" + timer over the avatar,
+                // bounded by OLCallFlow.selfRejoinHold) while the page re-joins the same room; 153 showed the failure
+                // screen or "Waiting for <name>…" here.
+                if CallController.shared.holdsRejoin(callId: id) {
+                    CallEvents.log("call_media_dropped", ["callId": id, "wasConnected": connected], reason: reasonText)
+                } else {
+                    CallController.shared.showNetworkFailure("The media connection ended. Try again.")
+                }
             }
             engine = nil
             callId = nil
@@ -225,7 +237,20 @@ final class NativeMedia {
             CallController.shared.setPeer(callId: id, present: present)
         case let .audioFailed(reason):
             failConnect(id: id, attempt: generation, reason: "audio:\(reason)", emit: true)
-        case .mediaFlowing, .joined, .audio, .route:
+        case let .audio(active):
+            // Round 7 item 5: every audio cut and its return is in the call log (the cause comes with audio_session_lost)
+            CallEvents.log(active ? "call_audio_back" : "call_audio_cut", ["callId": id, "callkit": CallCenter.shared.hasCall(id)])
+        case let .audioLost(cause):
+            // Round 7 item 4 (t6357u): recover by reconnecting, never by ending. The dead engine goes; the page re-joins
+            // the same room (link retry; the server replaces this user's dead leg), and a new engine opens a fresh
+            // audio session. A 1:1 ring call has no native rejoin path: it is logged and left to CallKit / the user
+            // (never ended by the app).
+            CallEvents.log("call_audio_lost", ["callId": id, "callkit": CallCenter.shared.hasCall(id)], reason: cause)
+            if CallController.shared.holdsRejoin(callId: id) {
+                host?.emitNativeMedia(["state": "failed", "callId": id, "reason": "audio-lost:\(cause)"])
+                close()
+            }
+        case .mediaFlowing, .joined, .route:
             break
         }
     }

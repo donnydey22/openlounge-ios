@@ -145,7 +145,39 @@ final class CallController: ObservableObject {
     }
 
     /// This phone's media leg reached the server (tgcalls Established). Not an answer and not first inbound media.
-    func mediaConnected(callId id: String) { if id == callId { engineUp = true; tick() } }
+    func mediaConnected(callId id: String) {
+        guard id == callId else { return }
+        engineUp = true
+        if hadMedia && rejoinWatch != nil { CallEvents.log("call_rejoined", ["callId": id]) }
+        hadMedia = true
+        rejoinWatch?.cancel(); rejoinWatch = nil
+        tick()
+    }
+
+    /// Round 7 (Donny t6357u): this phone's media leg was up in this call link room. A later drop of its own leg is a
+    /// rejoin ("Reconnecting…" over the avatar with the running timer), not a first join and not the failure screen.
+    private var hadMedia = false
+    private var rejoinWatch: DispatchWorkItem?
+    var selfRejoining: Bool {
+        OLCallFlow.selfRejoining(link: link, hadMedia: hadMedia, engineUp: engineUp, failed: failed, visible: visible)
+    }
+    /// NativeMedia asks before showing "The media connection ended": a link room this phone was in rejoins instead
+    /// (the page's bounded link retry, and the server replacing the dead leg of the same user, NET-RJ).
+    func holdsRejoin(callId id: String) -> Bool { id == callId && visible && link && hadMedia && !failed }
+
+    private func startRejoinWatch() {
+        guard selfRejoining, rejoinWatch == nil else { return }
+        let id = callId
+        CallEvents.log("call_self_rejoining", ["callId": id])
+        let w = DispatchWorkItem { [weak self] in
+            guard let self, self.callId == id, self.selfRejoining else { return }
+            self.rejoinWatch = nil
+            CallEvents.log("call_rejoin_gave_up", ["callId": id, "afterSec": Int(OLCallFlow.selfRejoinHold)])
+            self.showNetworkFailure("Connection lost. Try again.")
+        }
+        rejoinWatch = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + OLCallFlow.selfRejoinHold, execute: w)
+    }
 
     /// Durable-room entry: the page marks a link join ("link": true on call:answering). Any ring is a
     /// separate invitation overlay; alone with this leg up, the status reads "Waiting for <first name>…".
@@ -154,6 +186,9 @@ final class CallController: ObservableObject {
     func markLink(callId id: String, fromJSON raw: String) {
         guard let d = raw.data(using: .utf8), let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return }
         if o["link"] as? Bool == true { linkIds.insert(id); if id == callId { link = true; tick() } }
+        // Round 7 item 4: the link join is a CallKit call (keeps the app alive in the background, audio comes back
+        // after an interruption). A header ring's CallKit call already exists from call:outgoing.
+        if o["link"] as? Bool == true { CallCenter.shared.startLink(callId: id, name: names[id]?.0 ?? (id == callId ? peerName : "")) }
         if o["link"] as? Bool == true, o["ring"] as? Bool == true { ringOutIds.insert(id) } else { ringOutIds.remove(id) }
     }
 
@@ -257,6 +292,7 @@ final class CallController: ObservableObject {
     func engineEnded(callId id: String) {
         guard id == callId else { return }
         engineUp = false
+        defer { startRejoinWatch(); tick() }
         remoteVideoView = nil
         localVideoView = nil
         remoteVideoOn = false
@@ -286,6 +322,10 @@ final class CallController: ObservableObject {
         let returned = present && !peerPresent
         // Round 6 A: a posted unique link room chimes when the other person joins (not the marimba / message sounds).
         if returned, visible, CallTones.isPostRoom(id) { CallTones.shared.playJoinChime() }
+        if present != peerPresent || (!present && left != peerLeft) {
+            // Round 7 item 5: the waiting state ("left · waiting" / "disconnected · waiting") and its end are logged
+            CallEvents.log(present ? "call_peer_back" : (left ? "call_peer_left_waiting" : "call_peer_dropped_waiting"), ["callId": id])
+        }
         peerPresent = present
         peerLeft = present ? false : left
         peerDropped = !present && !left
@@ -335,6 +375,7 @@ final class CallController: ObservableObject {
     func end() {
         let id = callId
         finish()
+        CallEvents.log("call_end_tap", ["callId": id])
         host?.dispatchNativeCall(["type": "call:hangup", "callId": id])
         NativeMedia.shared.close()
         CallCenter.shared.endFromApp(id)
@@ -349,9 +390,14 @@ final class CallController: ObservableObject {
 
     /// Donny t6349u: a minimized live room shows as the floating MiniCallWindow (media untouched; tap restores).
     @Published private(set) var minimized = false
+    /// Round 7 (t6357u): the page is told too, so it drops its full-screen transparent video stage and the real app
+    /// renders behind the live floating window (153 drew the window over a hidden app = the black screen).
     func minimize(_ on: Bool) {
         if on && !(visible && inRoomUI && !failed) { return }
+        guard minimized != on else { return }
         minimized = on
+        CallEvents.log(on ? "call_minimized" : "call_restored", ["callId": callId])
+        host?.dispatchNativeCall(["type": "call:minimize", "callId": callId, "on": on])
     }
     /// Donny t6349u: a normal end leaves no call UI behind (the "Call ended · m:ss" end card was deleted).
     private func showEndCard(_ reason: OLCallLifecycle.Reason?) {
@@ -420,6 +466,8 @@ final class CallController: ObservableObject {
             failed = false
             failedText = ""
             minimized = false
+            hadMedia = false
+            rejoinWatch?.cancel(); rejoinWatch = nil
             phase = .calling
         }
         if callId != id || !visible {
@@ -457,10 +505,11 @@ final class CallController: ObservableObject {
     private func tick() {
         let secs = activeAt.map { Int(Date().timeIntervalSince($0)) } ?? 0
         if failed { return }
-        if reconnecting && live { statusText = "Reconnecting…"; return }
+        if reconnecting && live { statusText = OLCallFlow.reconnectingText(secs); return }
         let presenceText = OLCallFlow.statusText(screen, reason: nil, waitingLink: link && engineUp, peer: peerName,
                                                 peerPresent: peerPresent, peerLeft: peerLeft, remoteFrame: remoteFrame,
-                                                peerDropped: peerDropped)
+                                                peerDropped: peerDropped, selfRejoining: selfRejoining, secs: secs)
+        if selfRejoining { statusText = presenceText; return }
         // t6318u: their photo tile with no words until their first frame (never "Connecting video…"), then video + timer
         if remoteVideoOn, OLCallFlow.awaitingFirstFrame(screen, waitingLink: link && engineUp, peerPresent: peerPresent, remoteFrame: remoteFrame) {
             statusText = ""; return
@@ -475,7 +524,9 @@ final class CallController: ObservableObject {
         ringOutHold?.cancel(); ringOutHold = nil
         ringOutIds.remove(callId)
         ringOut = nil; ringOutEnd = nil; ringOutEnded = false
+        if minimized { host?.dispatchNativeCall(["type": "call:minimize", "callId": callId, "on": false]) }
         minimized = false
+        rejoinWatch?.cancel(); rejoinWatch = nil
         timer?.invalidate()
         timer = nil
         presenceTimer?.invalidate()
@@ -487,6 +538,7 @@ final class CallController: ObservableObject {
         peerPresence = nil
         phase = .ended
         engineEnded(callId: callId)
+        CallCenter.shared.endLink(callId)
         refreshBanner()
     }
 

@@ -21,6 +21,8 @@ public final class OLTgcallsEngine {
         case state(OLTgcallsInstance.State, remoteVideoActive: Bool, remoteMuted: Bool)
         case audio(active: Bool)
         case audioFailed(String)
+        /// Round 7: the audio session was lost mid-call and could not be re-activated (cause). The app rejoins.
+        case audioLost(String)
         case remoteVideoView(UIView)
         case localVideoView(UIView)
         /// t5456: first inbound media after tgcalls connected (audible remote level, or a rendered remote
@@ -147,6 +149,7 @@ public final class OLTgcallsEngine {
     public func start() {
         crumbs.traceId = traceId
         audio.onActiveChanged = { [weak self] on in self?.emit(.audio(active: on)) }
+        audio.onLost = { [weak self] cause in self?.emit(.audioLost(cause)) }
         audio.onRouteChanged = { [weak self] r in self?.emit(.route(r)) }
         audio.trigger = audioTrigger
         audio.onLog = { [weak self] name, extra in
@@ -527,6 +530,7 @@ public final class OLTgcallsEngine {
         socket?.cancel(with: .normalClosure, reason: nil)
         socket = nil
         audio.onActiveChanged = nil
+        audio.onLost = nil
         audio.onRouteChanged = nil
         audio.onLog = nil
         audio.end()

@@ -184,6 +184,10 @@ struct CallScreen: View {
                     .foregroundColor(OLColor.status)
                     .shadow(color: .black.opacity(0.4), radius: 4)
                     .accessibilityIdentifier("call-status")
+                if call.selfRejoining {
+                    // Round 7 (t6357u): own connection rejoining — Daily-style spinner under "Reconnecting… · m:ss"
+                    ProgressView().tint(.white).padding(.top, 4).accessibilityHidden(true)
+                }
                 if stage.muteBadge {
                     // web mute badge: their mic is off
                     CallGlyph(name: "ol_call_mic_off", size: 16)

@@ -65,7 +65,14 @@ final class OLStageLayoutTests: XCTestCase {
         // t6350u: the server's call:peer (End = left, app kill / network loss = offline) flips the remaining side to a
         // waiting state with a dimmed avatar and no timer; rejoin flips back
         XCTAssertTrue(ctl.contains("peerDropped = !present && !left"))
-        XCTAssertTrue(ctl.contains("peerDropped: peerDropped)"))
+        // round 7 (t6357u): the same call also passes this phone's own rejoin, which outranks the peer words
+        XCTAssertTrue(ctl.contains("peerDropped: peerDropped, selfRejoining: selfRejoining, secs: secs)"))
+        // round 7: the mini window is never an empty box (avatar + name + status) and has its own End
+        XCTAssertTrue(mini.contains("Avatar(name: call.peerName"))
+        XCTAssertTrue(mini.contains("call.end()"))
+        XCTAssertTrue(mini.contains("Text(firstName)"))
+        // round 7: native minimize tells the page (the 153 black screen)
+        XCTAssertTrue(ctl.contains("\"type\": \"call:minimize\""))
         XCTAssertTrue(src.contains(".opacity(call.peerGone ? 0.45 : 1)"))
     }
 }
